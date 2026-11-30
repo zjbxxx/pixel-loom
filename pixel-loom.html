@@ -2317,6 +2317,11 @@
     if (!head.chunkSize || head.chunkSize > 64 * 1024 * 1024 || !head.chunkCount) return null;
     head.metaStart = start + VID.HEAD_FIX;
     head.dataStart = head.metaStart + VID.META + VID.TAG;
+    // 盒子自己声明了结尾：有工具往后面追加过东西时，靠它才不会把垃圾算进最后一块。
+    // 声明比文件还长，说明尾巴被截掉了（也可能是长度字段被改过）
+    const declared = box.size >= 24 ? box.off + box.size : 0;
+    head.truncated = declared > file.size;
+    head.dataEnd = declared && !head.truncated ? declared : file.size;
     return head;
   }
 
@@ -2331,8 +2336,19 @@
     const chunkCount = Math.max(1, Math.ceil(padded / VID.CHUNK));
 
     // 元数据块：原始长度 + 文件名，整体加密；剩下用随机字节填满，长度不泄露名字长度
+    const room = VID.META - 10;
     let nameBytes = enc8.encode(file.name);
-    if (nameBytes.length > VID.META - 10) nameBytes = nameBytes.slice(0, VID.META - 10);
+    if (nameBytes.length > room) {
+      // 截断时把扩展名留住 —— 还原出来的文件双击还能播
+      const tail = nameBytes.subarray(nameBytes.length - 4);
+      const ext = tail[0] === 0x2e ? tail : null;            // '.mp4' 这类
+      let cut = room - (ext ? ext.length : 0);
+      while (cut > 0 && (nameBytes[cut] & 0xc0) === 0x80) cut--;   // 别把一个汉字切成半截
+      const short = new Uint8Array(cut + (ext ? ext.length : 0));
+      short.set(nameBytes.subarray(0, cut), 0);
+      if (ext) short.set(ext, cut);
+      nameBytes = short;
+    }
     const meta = new Uint8Array(VID.META);
     const mvd = new DataView(meta.buffer);
     mvd.setBigUint64(0, BigInt(realLen));
@@ -2398,21 +2414,25 @@
     const nl = mvd.getUint16(8);
     if (nl > VID.META - 10) throw new Error('元数据块损坏了');
     const name = new TextDecoder().decode(meta.subarray(10, 10 + nl));
-    // 块数来自明文头；最后一块可能带填充，长度按文件剩余字节算
+    // 块数来自明文头；最后一块可能带填充，长度按盒子声明的结尾算
     const count = head.chunkCount;
+    const end = head.dataEnd;
     const parts = [];
     let p = head.dataStart;
     let left = total;                                   // 还差多少才是原片
     for (let i = 0; i < count; i++) {
-      const ctLen = i === count - 1 ? file.size - p : head.chunkSize + VID.TAG;
-      if (ctLen <= VID.TAG || p + ctLen > file.size) throw new Error('文件不完整：尾部密文被截断了');
+      const ctLen = i === count - 1 ? end - p : head.chunkSize + VID.TAG;
+      if (ctLen <= VID.TAG) throw new Error('文件不完整：尾部密文被截断了');
+      if (p + ctLen > file.size) throw new Error('文件不完整：尾部密文被截断了');
       const ct = await file.slice(p, p + ctLen).arrayBuffer();
       let pt;
       try {
         pt = new Uint8Array(await crypto.subtle.decrypt(
           { name: 'AES-GCM', iv: vNonce(head.base, i + 1), tagLength: 128 }, key, ct));
       } catch (e) {
-        throw new Error('口令不对，或文件被改动过');
+        // 元数据块已经解开了，说明口令是对的 —— 那问题就在正文本身
+        if (i === count - 1 && head.truncated) throw new Error('文件不完整：尾部密文被截断了');
+        throw new Error('口令是对的，但第 ' + (i + 1) + ' 块校验没过：这块数据被改过');
       }
       if (left > 0) {
         const take = Math.min(left, pt.length);         // 末尾的填充不还给用户
@@ -2456,7 +2476,8 @@
   }
 
   async function vPick(file) {
-    if (!file || VID.busy) return;
+    if (!file) return;
+    if (VID.busy) { toast('正在处理上一个文件，等它跑完再换', 'err'); return; }
     vReset();                    // 会作废上一次还没跑完的识别
     const mine = ++vToken;       // 本次的序号，异步回来后用它判断有没有被换掉
     VID.file = file;
@@ -2505,6 +2526,11 @@
         vReset();
         return;
       }
+      if (file.size === 0) {
+        toast('这是个空文件，没有内容可以打包', 'err');
+        vReset();
+        return;
+      }
       VID.mode = 'enc';
       const dur = await vReadDuration(file);
       if (mine !== vToken) return;
@@ -2536,6 +2562,7 @@
       return;
     }
     VID.busy = true;
+    const mine = vToken;         // 跑的过程中要是被清掉/换了文件，就别再往界面上写
     $('#vRun').disabled = true;
     $('#vDown').hidden = true;
     $('#vPlay').hidden = true;
@@ -2551,6 +2578,7 @@
     try {
       if (VID.mode === 'enc') {
         const blob = await packVideo(VID.file, pw, onProg);
+        if (mine !== vToken) return;
         VID.outBlob = blob;
         VID.outName = baseName(VID.file.name) + '.mp4';
         $('#vDown').hidden = false;
@@ -2565,6 +2593,7 @@
         toast('打包完成 · ' + C.humanBytes(blob.size) + ' · 双击能播，只有口令能取回原片', 'ok');
       } else {
         const out = await unpackVideo(VID.file, VID.head, pw, onProg);
+        if (mine !== vToken) return;
         VID.outBlob = out.blob;
         VID.outName = out.name || 'restored.mp4';
         $('#vDown').hidden = false;
@@ -2599,7 +2628,10 @@
     $('#vFile').value = '';
     if (f) vPick(f);
   });
-  $('#vClear').addEventListener('click', () => vReset());
+  $('#vClear').addEventListener('click', () => {
+    if (VID.busy) { toast('正在处理，等这一轮跑完再换', 'err'); return; }
+    vReset();
+  });
   $('#vRun').addEventListener('click', vRun);
   $('#vDown').addEventListener('click', () => { if (VID.outBlob) download(VID.outBlob, VID.outName); });
   $('#vPw').addEventListener('keydown', (e) => {
