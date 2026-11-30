@@ -2188,10 +2188,11 @@
   // 播放器遇到不认识的 uuid box 按规范跳过，所以双击播的就是前面那段雪花；
   // 本工具沿 MP4 顶层 box 链走到它，用口令把原文件逐字节取回来。
   const VID = {
-    MAGIC: 'PLV3', MAGIC_V2: 'PLV2',
-    USER: 'PixelLoomVideo.3', USER_V2: 'PixelLoomVideo.2', USER_V1: 'PixelLoomVideo.1',
+    MAGIC: 'PLV3', USER: 'PixelLoomVideo.3',
+    // 只用来"认出来但不收"：别的分支打出来的文件，不能被当成普通视频再打一遍
+    FAMILY: 'PixelLoomVideo',
     ITER: 200000, CHUNK: 4 * 1024 * 1024, HEAD_FIX: 48,
-    // 元数据块（v3）：原文件名 + 原始长度，跟正文一样加密，长度固定 256 字节，
+    // 元数据块：原文件名 + 原始长度，跟正文一样加密，长度固定 256 字节，
     // 这样连"名字有多长"都看不出来，密文从哪开始也是固定偏移
     META: 256, TAG: 16,
     mode: null, file: null, head: null, outBlob: null, outName: '', decoy: null, busy: false,
@@ -2241,8 +2242,6 @@
   }
 
   // 沿 MP4 顶层 box 链找我们塞进去的那个 uuid box；找不到就当普通视频
-  const V_USERS = [VID.USER, VID.USER_V2, VID.USER_V1];
-
   async function findOurBox(file) {
     let off = 0;
     for (let guard = 0; guard < 4000 && off + 8 <= file.size; guard++) {
@@ -2253,7 +2252,7 @@
       const type = String.fromCharCode(head[4], head[5], head[6], head[7]);
       if (type === 'uuid' && head.length >= 24) {
         const ut = new TextDecoder().decode(head.subarray(8, 24));
-        if (V_USERS.includes(ut)) return { off, size, ut };
+        if (ut.startsWith(VID.FAMILY)) return { off, size, ut, foreign: ut !== VID.USER };
       }
       if (size === 0) break;
       if (size === 1) { if (head.length < 16) break; size = Number(dv.getBigUint64(8)); }
@@ -2270,40 +2269,32 @@
     const wins = [[0, Math.min(file.size, 4 * 1024 * 1024)]];
     const tailFrom = Math.max(0, file.size - 1024 * 1024);
     if (tailFrom > wins[0][1]) wins.push([tailFrom, file.size]);
-    const tags = V_USERS.map((s) => {
-      const t = new Uint8Array(20);
-      t.set(enc8.encode('uuid'), 0);
-      t.set(enc8.encode(s), 4);
-      return t;
-    });
+    const tag = new Uint8Array(18);
+    tag.set(enc8.encode('uuid'), 0);
+    tag.set(enc8.encode(VID.FAMILY), 4);
     const td = new TextDecoder();
     for (const [from, to] of wins) {
       if (to - from < 24) continue;
       const buf = new Uint8Array(await file.slice(from, to).arrayBuffer());
-      for (let i = 4; i + 20 <= buf.length; i++) {
+      for (let i = 4; i + 18 <= buf.length; i++) {
         if (buf[i] !== 0x75) continue;                       // 'u'
-        for (const t of tags) {
-          let k = 0;
-          while (k < 20 && buf[i + k] === t[k]) k++;
-          if (k === 20) {
-            return { off: from + i - 4, size: 0, tail: true, ut: td.decode(buf.subarray(i + 4, i + 20)) };
-          }
-        }
+        let k = 0;
+        while (k < 18 && buf[i + k] === tag[k]) k++;
+        if (k !== 18 || i + 20 > buf.length) continue;
+        const ut = td.decode(buf.subarray(i + 4, i + 20));
+        return { off: from + i - 4, size: 0, tail: true, ut, foreign: ut !== VID.USER };
       }
     }
     return null;
   }
 
-  // 头部只放"解不开也能看出来"的东西：版本、迭代次数、盐、nonce 前缀、分块参数。
-  // 原文件名和原始长度在 v3 里都挪进了加密的元数据块。
+  // 头部只放"解不开也能看出来"的东西：格式标记、迭代次数、盐、nonce 前缀、分块参数。
+  // 原文件名和原始长度都在紧跟其后的加密元数据块里。
   async function readVHead(file, box) {
     const start = box.off + 24;
     const fix = new Uint8Array(await file.slice(start, start + VID.HEAD_FIX).arrayBuffer());
     if (fix.length < VID.HEAD_FIX) return null;
-    const magic = String.fromCharCode(fix[0], fix[1], fix[2], fix[3]);
-    // 早期版本（只在开发脚本里用过）是 PLV1：一次性 CTR + 独立 MAC，这里只做识别
-    if (magic === 'PLV1') return { legacy: true };
-    if (magic !== VID.MAGIC && magic !== VID.MAGIC_V2) return null;
+    if (String.fromCharCode(fix[0], fix[1], fix[2], fix[3]) !== VID.MAGIC) return null;
     const dv = new DataView(fix.buffer, fix.byteOffset, fix.byteLength);
     const head = {
       iter: dv.getUint32(6),
@@ -2313,25 +2304,8 @@
       chunkCount: dv.getUint32(34),
     };
     if (!head.chunkSize || head.chunkSize > 64 * 1024 * 1024 || !head.chunkCount) return null;
-
-    if (magic === VID.MAGIC) {
-      head.v = 3;
-      head.metaStart = start + VID.HEAD_FIX;
-      head.dataStart = head.metaStart + VID.META + VID.TAG;
-      head.total = 0;            // 长度也在密文里，解出来才知道
-      head.name = '';
-      return head;
-    }
-
-    // v2：文件名和长度都是明文
-    head.v = 2;
-    const nameLen = dv.getUint16(46);
-    if (nameLen > 4096) return null;
-    const nameBytes = new Uint8Array(
-      await file.slice(start + VID.HEAD_FIX, start + VID.HEAD_FIX + nameLen).arrayBuffer());
-    head.total = Number(dv.getBigUint64(38));
-    head.name = new TextDecoder().decode(nameBytes);
-    head.dataStart = start + VID.HEAD_FIX + nameLen;
+    head.metaStart = start + VID.HEAD_FIX;
+    head.dataStart = head.metaStart + VID.META + VID.TAG;
     return head;
   }
 
@@ -2386,27 +2360,23 @@
     return new Blob(parts, { type: 'video/mp4' });
   }
 
-  // v3 要多解一块元数据（文件名 + 原始长度），所以返回值带上解开的名字
+  // 先解元数据块，拿到原文件名和原始长度，再逐块解正文
   async function unpackVideo(file, head, password, onProg) {
     const key = await importAesKey(password, head.salt);
-    let total = head.total, name = head.name, count = head.chunkCount, from = 0;
-    if (head.v === 3) {
-      const raw = await file.slice(head.metaStart, head.metaStart + VID.META + VID.TAG).arrayBuffer();
-      let meta;
-      try {
-        meta = new Uint8Array(await crypto.subtle.decrypt(
-          { name: 'AES-GCM', iv: vNonce(head.base, 0), tagLength: 128 }, key, raw));
-      } catch (e) {
-        throw new Error('口令不对，或文件被改动过');
-      }
-      const mvd = new DataView(meta.buffer, meta.byteOffset, meta.byteLength);
-      total = Number(mvd.getBigUint64(0));
-      const nl = mvd.getUint16(8);
-      if (nl > VID.META - 10) throw new Error('元数据块损坏了');
-      name = new TextDecoder().decode(meta.subarray(10, 10 + nl));
-      count = Math.max(1, Math.ceil(total / head.chunkSize));
-      from = 1;
+    const raw = await file.slice(head.metaStart, head.metaStart + VID.META + VID.TAG).arrayBuffer();
+    let meta;
+    try {
+      meta = new Uint8Array(await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv: vNonce(head.base, 0), tagLength: 128 }, key, raw));
+    } catch (e) {
+      throw new Error('口令不对，或文件被改动过');
     }
+    const mvd = new DataView(meta.buffer, meta.byteOffset, meta.byteLength);
+    const total = Number(mvd.getBigUint64(0));
+    const nl = mvd.getUint16(8);
+    if (nl > VID.META - 10) throw new Error('元数据块损坏了');
+    const name = new TextDecoder().decode(meta.subarray(10, 10 + nl));
+    const count = Math.max(1, Math.ceil(total / head.chunkSize));
     const parts = [];
     let p = head.dataStart;
     for (let i = 0; i < count; i++) {
@@ -2417,7 +2387,7 @@
       let pt;
       try {
         pt = await crypto.subtle.decrypt(
-          { name: 'AES-GCM', iv: vNonce(head.base, i + from), tagLength: 128 }, key, ct);
+          { name: 'AES-GCM', iv: vNonce(head.base, i + 1), tagLength: 128 }, key, ct);
       } catch (e) {
         throw new Error('口令不对，或文件被改动过');
       }
@@ -2471,6 +2441,17 @@
 
     const box = await findOurBox(file);
     if (mine !== vToken) return;
+    if (box && box.foreign) {
+      // 别的分支打出来的文件：既解不开，也不能让它掉进"重新打包"，
+      // 否则会在密文外面再套一层，得到一个自己都解不开的文件
+      $('#vInfo').textContent = C.humanBytes(file.size) + ' · 别的版本打的包';
+      $('#vNote').className = 'vnote warn';
+      $('#vNote').innerHTML = '这个文件带着本工具的标记，但不是这一版写的，解不开。'
+        + '<br><span class="dim">它也不会被重新打包（那样只会在密文外面再套一层）。找到原片重新打一次就行。</span>';
+      $('#vRun').textContent = '打不开';
+      $('#vRun').disabled = true;
+      return;
+    }
     if (box) {
       const head = await readVHead(file, box);
       if (mine !== vToken) return;
@@ -2482,31 +2463,14 @@
         $('#vRun').disabled = true;
         return;
       }
-      if (head.legacy) {
-        $('#vInfo').textContent = C.humanBytes(file.size) + ' · 早期格式';
-        $('#vNote').className = 'vnote warn';
-        $('#vNote').innerHTML = '这个文件带着本工具的标记，但用的是早期测试格式（PLV1），这一版页面只认 PLV2，取不回来。'
-          + '<br><span class="dim">当时存这个文件的那一版页面已经不支持了 —— 找到原片重新打包一次就好。</span>';
-        $('#vRun').textContent = '打不开';
-        $('#vRun').disabled = true;
-        return;
-      }
       VID.mode = 'dec'; VID.head = head;
       const tailHint = box.tail ? '<br><span class="dim">标记是按签名找到的（顶层结构不规整 —— 可能被某个工具插过数据或改过长度字段），不影响还原。</span>' : '';
-      if (head.v === 3) {
-        // 元数据是密文：只知道"有一块固定长度的加密头"，名字和长度都得靠口令换回来
-        const est = file.size - decoyBytes().length - 24 - VID.HEAD_FIX - VID.META - VID.TAG
-          - head.chunkCount * VID.TAG;
-        $('#vInfo').textContent = C.humanBytes(file.size) + ' · 里面约 ' + C.humanBytes(Math.max(0, est));
-        $('#vNote').innerHTML = '这是本工具打包的文件（新版）：<b>原片的名字和长度也一起加密了</b>，'
-          + '不输口令看不出里面是什么。输入当时的<b>口令</b>，就能看到原片名字，并把它逐字节取回来。' + tailHint;
-      } else {
-        $('#vInfo').textContent = C.humanBytes(file.size) + ' · 里面装着 ' + C.humanBytes(head.total);
-        $('#vNote').innerHTML = '这是本工具打包的文件，里面装着 <b>' + escV(head.name) + '</b>（'
-          + C.humanBytes(head.total) + '）。输入当时的<b>口令</b>，就能把原视频逐字节取回来。'
-          + '<br><span class="dim">旧版格式：原文件名是明文，文件里直接能看见。想让它也藏起来，用新版重新打包一次。</span>'
-          + tailHint;
-      }
+      // 元数据是密文：只知道"有一块固定长度的加密头"，名字和长度都得靠口令换回来
+      const est = file.size - decoyBytes().length - 24 - VID.HEAD_FIX - VID.META - VID.TAG
+        - head.chunkCount * VID.TAG;
+      $('#vInfo').textContent = C.humanBytes(file.size) + ' · 里面约 ' + C.humanBytes(Math.max(0, est));
+      $('#vNote').innerHTML = '这是本工具打包的文件：<b>原片的名字和长度也一起加密了</b>，'
+        + '不输口令看不出里面是什么。输入当时的<b>口令</b>，就能看到原片名字，并把它逐字节取回来。' + tailHint;
       $('#vRun').textContent = '还原原视频';
       $('#vRun').disabled = false;
       $('#vPw').focus();
