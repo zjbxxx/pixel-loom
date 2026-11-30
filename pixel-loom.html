@@ -493,7 +493,7 @@
       <span class="vtag">BETA</span>
     </div>
     <p class="vlead">把一段视频封进「只能播放噪音」的文件里，体积只多出那几秒雪花。用它自己的口令，才能把原视频逐字节取回来。<br>
-      发出去请走微信<b>「文件」</b>通道，别走「视频」—— 后者会重新编码，密文会被一起丢掉。</p>
+      原片<b>文件名和长度也会一起加密</b> —— 光看这个文件，看不出里面装的是什么。发出去请走微信<b>「文件」</b>通道，别走「视频」—— 后者会重新编码，密文会被一起丢掉。</p>
 
     <div class="drop" id="vDrop" role="button" tabindex="0">
       <input type="file" id="vFile" accept="video/*,.mp4,.mov,.m4v,.plv" hidden>
@@ -578,7 +578,7 @@
       使用须知与免责声明
     </h2>
     <ul>
-      <li><b>本地处理，无数据收集：</b>本工具的全部计算均在你的浏览器内完成，<b>任何图片都不会被上传或存储</b>，工具作者无法知晓、记录或控制使用者处理的具体内容。</li>
+      <li><b>本地处理，无数据收集：</b>本工具的全部计算均在你的浏览器内完成，<b>任何图片和视频都不会被上传或存储</b>，工具作者无法知晓、记录或控制使用者处理的具体内容。</li>
       <li><b>用途限定：</b>本工具仅供个人学习研究与合法的隐私保护用途（如保护个人照片不被随手查看）。使用前请了解并遵守所在地区的法律法规。</li>
       <li><b>禁止滥用：</b>严禁将本工具用于制作、传播、隐藏任何违法违规内容。违规使用产生的一切行为及后果，均由使用者自行承担。</li>
       <li><b>责任划分：</b>本工具按"现状"提供，作者不对滥用行为承担责任，也不参与、不知晓、不协助任何具体使用场景下的内容处理。</li>
@@ -2188,8 +2188,12 @@
   // 播放器遇到不认识的 uuid box 按规范跳过，所以双击播的就是前面那段雪花；
   // 本工具沿 MP4 顶层 box 链走到它，用口令把原文件逐字节取回来。
   const VID = {
-    MAGIC: 'PLV2', USER: 'PixelLoomVideo.2', USER_V1: 'PixelLoomVideo.1',
+    MAGIC: 'PLV3', MAGIC_V2: 'PLV2',
+    USER: 'PixelLoomVideo.3', USER_V2: 'PixelLoomVideo.2', USER_V1: 'PixelLoomVideo.1',
     ITER: 200000, CHUNK: 4 * 1024 * 1024, HEAD_FIX: 48,
+    // 元数据块（v3）：原文件名 + 原始长度，跟正文一样加密，长度固定 256 字节，
+    // 这样连"名字有多长"都看不出来，密文从哪开始也是固定偏移
+    META: 256, TAG: 16,
     mode: null, file: null, head: null, outBlob: null, outName: '', decoy: null, busy: false,
   };
   let vToken = 0;
@@ -2237,6 +2241,8 @@
   }
 
   // 沿 MP4 顶层 box 链找我们塞进去的那个 uuid box；找不到就当普通视频
+  const V_USERS = [VID.USER, VID.USER_V2, VID.USER_V1];
+
   async function findOurBox(file) {
     let off = 0;
     for (let guard = 0; guard < 4000 && off + 8 <= file.size; guard++) {
@@ -2247,7 +2253,7 @@
       const type = String.fromCharCode(head[4], head[5], head[6], head[7]);
       if (type === 'uuid' && head.length >= 24) {
         const ut = new TextDecoder().decode(head.subarray(8, 24));
-        if (ut === VID.USER || ut === VID.USER_V1) return { off, size, ut };
+        if (V_USERS.includes(ut)) return { off, size, ut };
       }
       if (size === 0) break;
       if (size === 1) { if (head.length < 16) break; size = Number(dv.getBigUint64(8)); }
@@ -2264,7 +2270,7 @@
     const wins = [[0, Math.min(file.size, 4 * 1024 * 1024)]];
     const tailFrom = Math.max(0, file.size - 1024 * 1024);
     if (tailFrom > wins[0][1]) wins.push([tailFrom, file.size]);
-    const tags = [VID.USER, VID.USER_V1].map((s) => {
+    const tags = V_USERS.map((s) => {
       const t = new Uint8Array(20);
       t.set(enc8.encode('uuid'), 0);
       t.set(enc8.encode(s), 4);
@@ -2288,6 +2294,8 @@
     return null;
   }
 
+  // 头部只放"解不开也能看出来"的东西：版本、迭代次数、盐、nonce 前缀、分块参数。
+  // 原文件名和原始长度在 v3 里都挪进了加密的元数据块。
   async function readVHead(file, box) {
     const start = box.off + 24;
     const fix = new Uint8Array(await file.slice(start, start + VID.HEAD_FIX).arrayBuffer());
@@ -2295,22 +2303,36 @@
     const magic = String.fromCharCode(fix[0], fix[1], fix[2], fix[3]);
     // 早期版本（只在开发脚本里用过）是 PLV1：一次性 CTR + 独立 MAC，这里只做识别
     if (magic === 'PLV1') return { legacy: true };
-    if (magic !== VID.MAGIC) return null;
+    if (magic !== VID.MAGIC && magic !== VID.MAGIC_V2) return null;
     const dv = new DataView(fix.buffer, fix.byteOffset, fix.byteLength);
-    const nameLen = dv.getUint16(46);
-    if (nameLen > 4096) return null;
-    const nameBytes = new Uint8Array(
-      await file.slice(start + VID.HEAD_FIX, start + VID.HEAD_FIX + nameLen).arrayBuffer());
-    return {
+    const head = {
       iter: dv.getUint32(6),
       salt: fix.slice(10, 26),
       base: fix.slice(26, 30),
       chunkSize: dv.getUint32(30),
       chunkCount: dv.getUint32(34),
-      total: Number(dv.getBigUint64(38)),
-      name: new TextDecoder().decode(nameBytes),
-      dataStart: start + VID.HEAD_FIX + nameLen,
     };
+    if (!head.chunkSize || head.chunkSize > 64 * 1024 * 1024 || !head.chunkCount) return null;
+
+    if (magic === VID.MAGIC) {
+      head.v = 3;
+      head.metaStart = start + VID.HEAD_FIX;
+      head.dataStart = head.metaStart + VID.META + VID.TAG;
+      head.total = 0;            // 长度也在密文里，解出来才知道
+      head.name = '';
+      return head;
+    }
+
+    // v2：文件名和长度都是明文
+    head.v = 2;
+    const nameLen = dv.getUint16(46);
+    if (nameLen > 4096) return null;
+    const nameBytes = new Uint8Array(
+      await file.slice(start + VID.HEAD_FIX, start + VID.HEAD_FIX + nameLen).arrayBuffer());
+    head.total = Number(dv.getBigUint64(38));
+    head.name = new TextDecoder().decode(nameBytes);
+    head.dataStart = start + VID.HEAD_FIX + nameLen;
+    return head;
   }
 
   async function packVideo(file, password, onProg) {
@@ -2318,22 +2340,32 @@
     const base = crypto.getRandomValues(new Uint8Array(4));
     const key = await importAesKey(password, salt);
     const chunkCount = Math.max(1, Math.ceil(file.size / VID.CHUNK));
-    const nameBytes = enc8.encode(file.name);
-    const headLen = VID.HEAD_FIX + nameBytes.length;
-    const head = new Uint8Array(headLen);
+
+    // 元数据块：原始长度 + 文件名，整体加密；剩下用随机字节填满，长度不泄露名字长度
+    let nameBytes = enc8.encode(file.name);
+    if (nameBytes.length > VID.META - 10) nameBytes = nameBytes.slice(0, VID.META - 10);
+    const meta = new Uint8Array(VID.META);
+    const mvd = new DataView(meta.buffer);
+    mvd.setBigUint64(0, BigInt(file.size));
+    mvd.setUint16(8, nameBytes.length);
+    meta.set(nameBytes, 10);
+    const padFrom = 10 + nameBytes.length;
+    meta.set(crypto.getRandomValues(new Uint8Array(VID.META - padFrom)), padFrom);
+    const metaCt = new Uint8Array(await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv: vNonce(base, 0), tagLength: 128 }, key, meta));
+
+    const head = new Uint8Array(VID.HEAD_FIX);
     const dv = new DataView(head.buffer);
     head.set(enc8.encode(VID.MAGIC), 0);
-    head[4] = 2; head[5] = 0;
+    head[4] = 3; head[5] = 0;
     dv.setUint32(6, VID.ITER);
     head.set(salt, 10);
     head.set(base, 26);
     dv.setUint32(30, VID.CHUNK);
     dv.setUint32(34, chunkCount);
-    dv.setBigUint64(38, BigInt(file.size));
-    dv.setUint16(46, nameBytes.length);
-    head.set(nameBytes, VID.HEAD_FIX);
+    // 38..48 留 0：原来的长度和文件名都不再出现在明文头里
 
-    const boxLen = 8 + 16 + headLen + file.size + chunkCount * 16;
+    const boxLen = 8 + 16 + VID.HEAD_FIX + metaCt.length + file.size + chunkCount * VID.TAG;
     if (boxLen > 0xFFFFFFFF) throw new Error('文件超过 4 GB，浏览器里放不下');
 
     const box = new Uint8Array(24);
@@ -2341,40 +2373,59 @@
     box.set(enc8.encode('uuid'), 4);
     box.set(enc8.encode(VID.USER), 8);
 
-    const parts = [decoyBytes(), box, head];
+    const parts = [decoyBytes(), box, head, metaCt];
     for (let i = 0; i < chunkCount; i++) {
       const from = i * VID.CHUNK;
       const to = Math.min(file.size, from + VID.CHUNK);
       const plain = await file.slice(from, to).arrayBuffer();
       const ct = await crypto.subtle.encrypt(
-        { name: 'AES-GCM', iv: vNonce(base, i), tagLength: 128 }, key, plain);
+        { name: 'AES-GCM', iv: vNonce(base, i + 1), tagLength: 128 }, key, plain);   // 0 号留给元数据块
       parts.push(ct);
       onProg((i + 1) / chunkCount);
     }
     return new Blob(parts, { type: 'video/mp4' });
   }
 
+  // v3 要多解一块元数据（文件名 + 原始长度），所以返回值带上解开的名字
   async function unpackVideo(file, head, password, onProg) {
     const key = await importAesKey(password, head.salt);
+    let total = head.total, name = head.name, count = head.chunkCount, from = 0;
+    if (head.v === 3) {
+      const raw = await file.slice(head.metaStart, head.metaStart + VID.META + VID.TAG).arrayBuffer();
+      let meta;
+      try {
+        meta = new Uint8Array(await crypto.subtle.decrypt(
+          { name: 'AES-GCM', iv: vNonce(head.base, 0), tagLength: 128 }, key, raw));
+      } catch (e) {
+        throw new Error('口令不对，或文件被改动过');
+      }
+      const mvd = new DataView(meta.buffer, meta.byteOffset, meta.byteLength);
+      total = Number(mvd.getBigUint64(0));
+      const nl = mvd.getUint16(8);
+      if (nl > VID.META - 10) throw new Error('元数据块损坏了');
+      name = new TextDecoder().decode(meta.subarray(10, 10 + nl));
+      count = Math.max(1, Math.ceil(total / head.chunkSize));
+      from = 1;
+    }
     const parts = [];
     let p = head.dataStart;
-    for (let i = 0; i < head.chunkCount; i++) {
-      const plainLen = Math.min(head.chunkSize, head.total - i * head.chunkSize);
-      const ctLen = plainLen + 16;
+    for (let i = 0; i < count; i++) {
+      const plainLen = Math.min(head.chunkSize, total - i * head.chunkSize);
+      const ctLen = plainLen + VID.TAG;
       if (p + ctLen > file.size) throw new Error('文件不完整：尾部密文被截断了');
       const ct = await file.slice(p, p + ctLen).arrayBuffer();
       let pt;
       try {
         pt = await crypto.subtle.decrypt(
-          { name: 'AES-GCM', iv: vNonce(head.base, i), tagLength: 128 }, key, ct);
+          { name: 'AES-GCM', iv: vNonce(head.base, i + from), tagLength: 128 }, key, ct);
       } catch (e) {
         throw new Error('口令不对，或文件被改动过');
       }
       parts.push(pt);
       p += ctLen;
-      onProg((i + 1) / head.chunkCount);
+      onProg((i + 1) / count);
     }
-    return new Blob(parts, { type: 'video/mp4' });
+    return { blob: new Blob(parts, { type: 'video/mp4' }), name, total };
   }
 
   function vReadDuration(file) {
@@ -2441,10 +2492,21 @@
         return;
       }
       VID.mode = 'dec'; VID.head = head;
-      $('#vInfo').textContent = C.humanBytes(file.size) + ' · 里面装着 ' + C.humanBytes(head.total);
-      $('#vNote').innerHTML = '这是本工具打包的文件，里面装着 <b>' + escV(head.name) + '</b>（'
-        + C.humanBytes(head.total) + '）。输入当时的<b>口令</b>，就能把原视频逐字节取回来。'
-        + (box.tail ? '<br><span class="dim">标记是按签名找到的（顶层结构不规整 —— 可能被某个工具插过数据或改过长度字段），不影响还原。</span>' : '');
+      const tailHint = box.tail ? '<br><span class="dim">标记是按签名找到的（顶层结构不规整 —— 可能被某个工具插过数据或改过长度字段），不影响还原。</span>' : '';
+      if (head.v === 3) {
+        // 元数据是密文：只知道"有一块固定长度的加密头"，名字和长度都得靠口令换回来
+        const est = file.size - decoyBytes().length - 24 - VID.HEAD_FIX - VID.META - VID.TAG
+          - head.chunkCount * VID.TAG;
+        $('#vInfo').textContent = C.humanBytes(file.size) + ' · 里面约 ' + C.humanBytes(Math.max(0, est));
+        $('#vNote').innerHTML = '这是本工具打包的文件（新版）：<b>原片的名字和长度也一起加密了</b>，'
+          + '不输口令看不出里面是什么。输入当时的<b>口令</b>，就能看到原片名字，并把它逐字节取回来。' + tailHint;
+      } else {
+        $('#vInfo').textContent = C.humanBytes(file.size) + ' · 里面装着 ' + C.humanBytes(head.total);
+        $('#vNote').innerHTML = '这是本工具打包的文件，里面装着 <b>' + escV(head.name) + '</b>（'
+          + C.humanBytes(head.total) + '）。输入当时的<b>口令</b>，就能把原视频逐字节取回来。'
+          + '<br><span class="dim">旧版格式：原文件名是明文，文件里直接能看见。想让它也藏起来，用新版重新打包一次。</span>'
+          + tailHint;
+      }
       $('#vRun').textContent = '还原原视频';
       $('#vRun').disabled = false;
       $('#vPw').focus();
@@ -2457,8 +2519,8 @@
       VID.mode = 'enc';
       const dur = await vReadDuration(file);
       if (mine !== vToken) return;
-      const outSize = decoyBytes().length + 24 + VID.HEAD_FIX + file.name.length * 4
-        + file.size + Math.ceil(file.size / VID.CHUNK) * 16;
+      const outSize = decoyBytes().length + 24 + VID.HEAD_FIX + VID.META + VID.TAG
+        + file.size + Math.ceil(file.size / VID.CHUNK) * VID.TAG;
       const shell = await isOurShell(file);
       if (mine !== vToken) return;
       $('#vInfo').textContent = C.humanBytes(file.size) + (dur > 0 ? ' · ' + fmtDur(dur) : '');
@@ -2511,17 +2573,17 @@
         $('#vRun').textContent = '重新打包';
         toast('打包完成 · ' + C.humanBytes(blob.size) + ' · 双击能播，只有口令能取回原片', 'ok');
       } else {
-        const blob = await unpackVideo(VID.file, VID.head, pw, onProg);
-        VID.outBlob = blob;
-        VID.outName = VID.head.name || 'restored.mp4';
+        const out = await unpackVideo(VID.file, VID.head, pw, onProg);
+        VID.outBlob = out.blob;
+        VID.outName = out.name || 'restored.mp4';
         $('#vDown').hidden = false;
         const v = $('#vOut');
         if (v.src) URL.revokeObjectURL(v.src);
-        v.src = URL.createObjectURL(blob);
+        v.src = URL.createObjectURL(out.blob);
         $('#vPlay').hidden = false;
-        $('#vOutMeta').innerHTML = '<span>还原后 <b>' + C.humanBytes(blob.size) + '</b></span>'
-          + '<span>逐字节与原片一致</span>';
-        toast('已还原 · 每一块都通过认证，文件没被改过', 'ok');
+        $('#vOutMeta').innerHTML = '<span>还原后 <b>' + C.humanBytes(out.blob.size) + '</b></span>'
+          + '<span>' + escV(out.name || '原片') + ' · 逐字节一致</span>';
+        toast('已还原 · ' + (out.name || '原片') + ' · 每一块都通过认证', 'ok');
       }
     } catch (e) {
       toast((e && e.message) || '处理失败', 'err');
