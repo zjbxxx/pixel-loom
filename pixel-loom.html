@@ -492,8 +492,8 @@
       <h2>视频打包</h2>
       <span class="vtag">BETA</span>
     </div>
-    <p class="vlead">把一段视频封进「只能播放噪音」的文件里，体积只多出那几秒雪花。用它自己的口令，才能把原视频逐字节取回来。<br>
-      原片<b>文件名和长度也会一起加密</b> —— 光看这个文件，看不出里面装的是什么。发出去请走微信<b>「文件」</b>通道，别走「视频」—— 后者会重新编码，密文会被一起丢掉。</p>
+    <p class="vlead">把一段视频封进「只能播放噪音」的文件里，体积只多出那几秒雪花（最多再加 1 MB 的填充）。用它自己的口令，才能把原视频逐字节取回来。<br>
+      原片<b>文件名和长度也会一起加密</b>，体积也会补到整 MB —— 光看这个文件，看不出里面装的是什么、有多大。发出去请走微信<b>「文件」</b>通道，别走「视频」—— 后者会重新编码，密文会被一起丢掉。</p>
 
     <div class="drop" id="vDrop" role="button" tabindex="0">
       <input type="file" id="vFile" accept="video/*,.mp4,.mov,.m4v,.plv" hidden>
@@ -2195,6 +2195,8 @@
     // 元数据块：原文件名 + 原始长度，跟正文一样加密，长度固定 256 字节，
     // 这样连"名字有多长"都看不出来，密文从哪开始也是固定偏移
     META: 256, TAG: 16,
+    // 打包前先补到整 MB，让"文件多大"只剩档位信息
+    PAD: 1024 * 1024,
     mode: null, file: null, head: null, outBlob: null, outName: '', decoy: null, busy: false,
   };
   let vToken = 0;
@@ -2225,6 +2227,15 @@
     const head = new Uint8Array(await file.slice(0, n).arrayBuffer());
     for (let i = 0; i < n; i++) if (head[i] !== decoy[i]) return false;
     return true;
+  }
+
+  // getRandomValues 单次上限 65536 字节，填充可能有几百 KB，得分段取
+  function randBytes(n) {
+    const out = new Uint8Array(n);
+    for (let o = 0; o < n; o += 65536) {
+      crypto.getRandomValues(out.subarray(o, Math.min(n, o + 65536)));
+    }
+    return out;
   }
 
   async function importAesKey(password, salt) {
@@ -2313,14 +2324,18 @@
     const salt = crypto.getRandomValues(new Uint8Array(16));
     const base = crypto.getRandomValues(new Uint8Array(4));
     const key = await importAesKey(password, salt);
-    const chunkCount = Math.max(1, Math.ceil(file.size / VID.CHUNK));
+    // 上锁前先补到整 MB：这样"文件多大"最多只透露到 MB 档，
+    // 精确到字节的原始长度就反推不出来了（填充在加密区内，看不出哪段是填充）
+    const realLen = file.size;
+    const padded = Math.max(VID.PAD, Math.ceil(realLen / VID.PAD) * VID.PAD);
+    const chunkCount = Math.max(1, Math.ceil(padded / VID.CHUNK));
 
     // 元数据块：原始长度 + 文件名，整体加密；剩下用随机字节填满，长度不泄露名字长度
     let nameBytes = enc8.encode(file.name);
     if (nameBytes.length > VID.META - 10) nameBytes = nameBytes.slice(0, VID.META - 10);
     const meta = new Uint8Array(VID.META);
     const mvd = new DataView(meta.buffer);
-    mvd.setBigUint64(0, BigInt(file.size));
+    mvd.setBigUint64(0, BigInt(realLen));
     mvd.setUint16(8, nameBytes.length);
     meta.set(nameBytes, 10);
     const padFrom = 10 + nameBytes.length;
@@ -2339,7 +2354,7 @@
     dv.setUint32(34, chunkCount);
     // 38..48 留 0：原来的长度和文件名都不再出现在明文头里
 
-    const boxLen = 8 + 16 + VID.HEAD_FIX + metaCt.length + file.size + chunkCount * VID.TAG;
+    const boxLen = 8 + 16 + VID.HEAD_FIX + metaCt.length + padded + chunkCount * VID.TAG;
     if (boxLen > 0xFFFFFFFF) throw new Error('文件超过 4 GB，浏览器里放不下');
 
     const box = new Uint8Array(24);
@@ -2350,8 +2365,15 @@
     const parts = [decoyBytes(), box, head, metaCt];
     for (let i = 0; i < chunkCount; i++) {
       const from = i * VID.CHUNK;
-      const to = Math.min(file.size, from + VID.CHUNK);
-      const plain = await file.slice(from, to).arrayBuffer();
+      const to = Math.min(padded, from + VID.CHUNK);
+      const plain = new Uint8Array(to - from);
+      const realEnd = Math.min(to, realLen);
+      if (realEnd > from) {
+        plain.set(new Uint8Array(await file.slice(from, realEnd).arrayBuffer()), 0);
+      }
+      if (realEnd < to) {          // 尾巴上的填充：随机字节，和密文一样不可压缩
+        plain.set(randBytes(to - realEnd), realEnd - from);
+      }
       const ct = await crypto.subtle.encrypt(
         { name: 'AES-GCM', iv: vNonce(base, i + 1), tagLength: 128 }, key, plain);   // 0 号留给元数据块
       parts.push(ct);
@@ -2376,25 +2398,31 @@
     const nl = mvd.getUint16(8);
     if (nl > VID.META - 10) throw new Error('元数据块损坏了');
     const name = new TextDecoder().decode(meta.subarray(10, 10 + nl));
-    const count = Math.max(1, Math.ceil(total / head.chunkSize));
+    // 块数来自明文头；最后一块可能带填充，长度按文件剩余字节算
+    const count = head.chunkCount;
     const parts = [];
     let p = head.dataStart;
+    let left = total;                                   // 还差多少才是原片
     for (let i = 0; i < count; i++) {
-      const plainLen = Math.min(head.chunkSize, total - i * head.chunkSize);
-      const ctLen = plainLen + VID.TAG;
-      if (p + ctLen > file.size) throw new Error('文件不完整：尾部密文被截断了');
+      const ctLen = i === count - 1 ? file.size - p : head.chunkSize + VID.TAG;
+      if (ctLen <= VID.TAG || p + ctLen > file.size) throw new Error('文件不完整：尾部密文被截断了');
       const ct = await file.slice(p, p + ctLen).arrayBuffer();
       let pt;
       try {
-        pt = await crypto.subtle.decrypt(
-          { name: 'AES-GCM', iv: vNonce(head.base, i + 1), tagLength: 128 }, key, ct);
+        pt = new Uint8Array(await crypto.subtle.decrypt(
+          { name: 'AES-GCM', iv: vNonce(head.base, i + 1), tagLength: 128 }, key, ct));
       } catch (e) {
         throw new Error('口令不对，或文件被改动过');
       }
-      parts.push(pt);
+      if (left > 0) {
+        const take = Math.min(left, pt.length);         // 末尾的填充不还给用户
+        parts.push(take === pt.length ? pt : pt.subarray(0, take));
+        left -= take;
+      }
       p += ctLen;
       onProg((i + 1) / count);
     }
+    if (left !== 0) throw new Error('文件不完整：正文少了一截');
     return { blob: new Blob(parts, { type: 'video/mp4' }), name, total };
   }
 
@@ -2465,11 +2493,8 @@
       }
       VID.mode = 'dec'; VID.head = head;
       const tailHint = box.tail ? '<br><span class="dim">标记是按签名找到的（顶层结构不规整 —— 可能被某个工具插过数据或改过长度字段），不影响还原。</span>' : '';
-      // 元数据是密文：只知道"有一块固定长度的加密头"，名字和长度都得靠口令换回来
-      const est = file.size - decoyBytes().length - 24 - VID.HEAD_FIX - VID.META - VID.TAG
-        - head.chunkCount * VID.TAG;
-      $('#vInfo').textContent = C.humanBytes(file.size) + ' · 里面约 ' + C.humanBytes(Math.max(0, est));
-      $('#vNote').innerHTML = '这是本工具打包的文件：<b>原片的名字和长度也一起加密了</b>，'
+      $('#vInfo').textContent = C.humanBytes(file.size);
+      $('#vNote').innerHTML = '这是本工具打包的文件：<b>原片的名字和大小都一起加密了</b>，'
         + '不输口令看不出里面是什么。输入当时的<b>口令</b>，就能看到原片名字，并把它逐字节取回来。' + tailHint;
       $('#vRun').textContent = '还原原视频';
       $('#vRun').disabled = false;
@@ -2483,8 +2508,9 @@
       VID.mode = 'enc';
       const dur = await vReadDuration(file);
       if (mine !== vToken) return;
+      const padded = Math.max(VID.PAD, Math.ceil(file.size / VID.PAD) * VID.PAD);
       const outSize = decoyBytes().length + 24 + VID.HEAD_FIX + VID.META + VID.TAG
-        + file.size + Math.ceil(file.size / VID.CHUNK) * VID.TAG;
+        + padded + Math.ceil(padded / VID.CHUNK) * VID.TAG;
       const shell = await isOurShell(file);
       if (mine !== vToken) return;
       $('#vInfo').textContent = C.humanBytes(file.size) + (dur > 0 ? ' · ' + fmtDur(dur) : '');
@@ -2492,7 +2518,8 @@
         ? '<span class="dim">开头是我们那段雪花，但<b>后面没有密文</b> —— 尾巴被截掉了。</span><br>'
         : '')
         + '会生成一个约 <b>' + C.humanBytes(outSize) + '</b> 的文件：'
-        + '开头 1.2 秒是雪花（双击就能播），后面是这段视频加密后的数据 —— 只多出那点雪花的大小。'
+        + '开头 1.2 秒是雪花（双击就能播），后面是这段视频加密后的数据。'
+        + '体积会补到整 MB 档，这样别人连原片精确多大都看不出来。'
         + (shell ? ''
           : '<br><span class="dim">整段结构里没有本工具的标记。如果这本来是个打包文件，说明密文已经没了 —— 多半是被「视频」通道重新编码过。</span>');
       $('#vRun').textContent = '开始打包';
