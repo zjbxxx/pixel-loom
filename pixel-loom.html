@@ -2212,6 +2212,16 @@
     return u8;
   }
 
+  // 开头是不是我们那段雪花外壳 —— 用来区分「外壳在、尾巴没了」和「根本不是我们的文件」
+  async function isOurShell(file) {
+    const decoy = decoyBytes();
+    const n = Math.min(decoy.length, 64, file.size);
+    if (n < 16) return false;
+    const head = new Uint8Array(await file.slice(0, n).arrayBuffer());
+    for (let i = 0; i < n; i++) if (head[i] !== decoy[i]) return false;
+    return true;
+  }
+
   async function importAesKey(password, salt) {
     const raw = await C.deriveKey(password, salt, VID.ITER);
     return crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
@@ -2244,6 +2254,37 @@
       if (size < 8) break;
       off += size;
     }
+    // 链走不通时的兜底：有工具往文件里插过东西、或某个 box 的长度字段不自洽，
+    // 链子会中途断掉，数据却还在 —— 那就直接按签名找：
+    // 我们的 box 紧跟在那段雪花后面（约 100 KB 处），所以先扫开头几 MB，再扫结尾。
+    return scanForBox(file);
+  }
+
+  async function scanForBox(file) {
+    const wins = [[0, Math.min(file.size, 4 * 1024 * 1024)]];
+    const tailFrom = Math.max(0, file.size - 1024 * 1024);
+    if (tailFrom > wins[0][1]) wins.push([tailFrom, file.size]);
+    const tags = [VID.USER, VID.USER_V1].map((s) => {
+      const t = new Uint8Array(20);
+      t.set(enc8.encode('uuid'), 0);
+      t.set(enc8.encode(s), 4);
+      return t;
+    });
+    const td = new TextDecoder();
+    for (const [from, to] of wins) {
+      if (to - from < 24) continue;
+      const buf = new Uint8Array(await file.slice(from, to).arrayBuffer());
+      for (let i = 4; i + 20 <= buf.length; i++) {
+        if (buf[i] !== 0x75) continue;                       // 'u'
+        for (const t of tags) {
+          let k = 0;
+          while (k < 20 && buf[i + k] === t[k]) k++;
+          if (k === 20) {
+            return { off: from + i - 4, size: 0, tail: true, ut: td.decode(buf.subarray(i + 4, i + 20)) };
+          }
+        }
+      }
+    }
     return null;
   }
 
@@ -2251,7 +2292,10 @@
     const start = box.off + 24;
     const fix = new Uint8Array(await file.slice(start, start + VID.HEAD_FIX).arrayBuffer());
     if (fix.length < VID.HEAD_FIX) return null;
-    if (String.fromCharCode(fix[0], fix[1], fix[2], fix[3]) !== VID.MAGIC) return null;
+    const magic = String.fromCharCode(fix[0], fix[1], fix[2], fix[3]);
+    // 早期版本（只在开发脚本里用过）是 PLV1：一次性 CTR + 独立 MAC，这里只做识别
+    if (magic === 'PLV1') return { legacy: true };
+    if (magic !== VID.MAGIC) return null;
     const dv = new DataView(fix.buffer, fix.byteOffset, fix.byteLength);
     const nameLen = dv.getUint16(46);
     if (nameLen > 4096) return null;
@@ -2383,13 +2427,24 @@
         $('#vInfo').textContent = C.humanBytes(file.size) + ' · 头部读不出来';
         $('#vNote').className = 'vnote warn';
         $('#vNote').textContent = '这个文件里有本工具的标记，但头部损坏了 —— 多半是在传输中被截断或改写。';
+        $('#vRun').textContent = '读不出来';
+        $('#vRun').disabled = true;
+        return;
+      }
+      if (head.legacy) {
+        $('#vInfo').textContent = C.humanBytes(file.size) + ' · 早期格式';
+        $('#vNote').className = 'vnote warn';
+        $('#vNote').innerHTML = '这个文件带着本工具的标记，但用的是早期测试格式（PLV1），这一版页面只认 PLV2，取不回来。'
+          + '<br><span class="dim">当时存这个文件的那一版页面已经不支持了 —— 找到原片重新打包一次就好。</span>';
+        $('#vRun').textContent = '打不开';
         $('#vRun').disabled = true;
         return;
       }
       VID.mode = 'dec'; VID.head = head;
       $('#vInfo').textContent = C.humanBytes(file.size) + ' · 里面装着 ' + C.humanBytes(head.total);
       $('#vNote').innerHTML = '这是本工具打包的文件，里面装着 <b>' + escV(head.name) + '</b>（'
-        + C.humanBytes(head.total) + '）。输入当时的<b>口令</b>，就能把原视频逐字节取回来。';
+        + C.humanBytes(head.total) + '）。输入当时的<b>口令</b>，就能把原视频逐字节取回来。'
+        + (box.tail ? '<br><span class="dim">标记是按签名找到的（顶层结构不规整 —— 可能被某个工具插过数据或改过长度字段），不影响还原。</span>' : '');
       $('#vRun').textContent = '还原原视频';
       $('#vRun').disabled = false;
       $('#vPw').focus();
@@ -2404,10 +2459,16 @@
       if (mine !== vToken) return;
       const outSize = decoyBytes().length + 24 + VID.HEAD_FIX + file.name.length * 4
         + file.size + Math.ceil(file.size / VID.CHUNK) * 16;
+      const shell = await isOurShell(file);
+      if (mine !== vToken) return;
       $('#vInfo').textContent = C.humanBytes(file.size) + (dur > 0 ? ' · ' + fmtDur(dur) : '');
-      $('#vNote').innerHTML = '会生成一个约 <b>' + C.humanBytes(outSize) + '</b> 的文件：'
+      $('#vNote').innerHTML = (shell
+        ? '<span class="dim">开头是我们那段雪花，但<b>后面没有密文</b> —— 尾巴被截掉了。</span><br>'
+        : '')
+        + '会生成一个约 <b>' + C.humanBytes(outSize) + '</b> 的文件：'
         + '开头 1.2 秒是雪花（双击就能播），后面是这段视频加密后的数据 —— 只多出那点雪花的大小。'
-        + '<br><span class="dim">如果这本来是个别人发来的打包文件，说明密文已经没了 —— 多半是被「视频」通道重新编码过。</span>';
+        + (shell ? ''
+          : '<br><span class="dim">整段结构里没有本工具的标记。如果这本来是个打包文件，说明密文已经没了 —— 多半是被「视频」通道重新编码过。</span>');
       $('#vRun').textContent = '开始打包';
       $('#vRun').disabled = false;
     }
