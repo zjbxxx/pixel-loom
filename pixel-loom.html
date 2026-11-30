@@ -147,6 +147,14 @@
     background-size:16px 16px;background-position:0 0,8px 8px;background-color:#fff;
   }
   .ph .empty{color:#a8a8bb;font-size:13px;position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+  /* 参数改过、结果还没重跑：把那张图压灰再盖一层说明，别让人当成新口令的产物 */
+  .ph.stale img{opacity:.25;filter:saturate(.2)}
+  .ph .staleTag{
+    position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;
+    padding:0 20px;font-size:12.5px;font-weight:600;line-height:1.7;color:#8a6320;
+    background:rgba(255,248,236,.8);
+  }
+  .stats.stale{opacity:.45}
   figcaption{margin-top:7px;font-size:12.5px;color:var(--muted);display:flex;gap:8px;justify-content:space-between}
   figcaption b{font-weight:600;color:#3a3a4d;font-size:12.5px}
 
@@ -196,6 +204,8 @@
   .btn.primary:disabled{opacity:.55;cursor:default;box-shadow:none}
   .btn.ghost{background:#fff;border-color:var(--line);color:#4a4a60}
   .btn.ghost:hover{background:#fafafd;border-color:#d6d6e2}
+  /* 灰按钮也要看得出「按不动」：结果过期时这些按钮是被禁用的，长得跟能点一样会误导 */
+  .btn.ghost:disabled{opacity:.42;cursor:default;background:#fff;border-color:var(--line-2);color:#8b8ba0}
   .btn.small{padding:6px 12px;font-size:12.5px;border-radius:8px}
   /* 手机上一行尽量多塞一个：按钮多了以后按默认内边距会掉成两行 */
   @media (max-width:520px){
@@ -386,10 +396,13 @@
             <div class="ph checker">
               <img id="encImgOut" alt="置乱结果">
               <div class="empty" id="encOutEmpty">待生成</div>
+              <div class="staleTag" id="encOutStale" hidden>参数改过了<br>这张还是旧参数的图</div>
             </div>
             <figcaption><b>置乱结果</b><span id="encOutMeta"></span></figcaption>
           </figure>
         </div>
+
+        <div class="warn" id="encMem" hidden></div>
 
         <div class="ratio">
           <div class="ratio-head">
@@ -417,6 +430,8 @@
         </div>
 
         <div class="progress" id="encProg" hidden><div class="bar"><i></i></div><span class="pct">0%</span></div>
+        <div class="warn" id="encStale" hidden>口令或强度改过了，但下面这张图还是<b>按旧参数</b>生成的 ——
+          直接下载会用错口令，所以下载、复制、备份串先收起来了。点「按新参数重新生成」重做一份，或者把参数改回去。</div>
         <div class="stats" id="encStats" hidden></div>
 
         <p class="rescue" id="encRescue" hidden>
@@ -453,6 +468,8 @@
             <figcaption><b>还原结果</b><span></span></figcaption>
           </figure>
         </div>
+
+        <div class="warn" id="decMem" hidden></div>
 
         <div class="row" id="decPwRow" hidden>
           <label class="field">
@@ -1270,7 +1287,8 @@
   const state = {
     enc: {
       file: null, imageData: null, hasAlpha: false, outBlob: null,
-      keyStr: '', origSize: 0, cache: null, runId: 0, params: '', lastVerify: null
+      keyStr: '', keyMode: '', keyPw: '', origSize: 0, cache: null, runId: 0, params: '',
+      stale: false, lastVerify: null
     },
     dec: { file: null, bytes: null, header: null, outBlob: null, runId: 0 }
   };
@@ -1558,6 +1576,61 @@
     $('#encRatioHint').textContent = mood + ' · 实际约 ' + pct + '% 像素会被改写';
   }
 
+  /* ------------------------ 体积 / 内存预警 -------------------------- */
+  // 打乱和还原都要同时持有好几份 N*4 的像素缓冲（原图、工作副本、校验副本、编码输出），
+  // 1000 万像素就是 200 MB 起。内存不够时浏览器不会报错，标签页直接白掉，
+  // 所以事先把数字讲清楚，而不是等它崩。
+  function setMemNote(el, w, h, copies, verb) {
+    if (!el) return;
+    const n = (w | 0) * (h | 0);
+    if (!n) { el.hidden = true; return; }
+    const mb = (n * 4 * copies) / 1048576;
+    if (mb < 150) { el.hidden = true; return; }
+    el.hidden = false;
+    el.innerHTML = '这张图 <b>' + (n / 1e6).toFixed(1) + ' 百万像素</b>（' + w + ' × ' + h + '），'
+      + verb + '时要同时放下 <b>' + copies + ' 份</b>全尺寸像素缓冲，峰值约 <b>' + Math.round(mb) + ' MB</b> 内存。'
+      + (mb >= 560
+        ? '手机基本会失败，桌面浏览器也可能卡死 —— <b>先用看图工具缩到 3000 像素宽</b>再处理，不影响任何一步。'
+        : '手机上会卡几秒，旧机型可能被系统直接杀掉标签页。想稳一点就先缩到 3000 像素宽。');
+  }
+
+  function encMemNote() {
+    const st = state.enc;
+    if (!st.imageData) { $('#encMem').hidden = true; return; }
+    setMemNote($('#encMem'), st.imageData.width, st.imageData.height,
+      $('#encVerify').checked ? 5 : 4, '打乱');
+  }
+
+  /* ---------------------- 结果是不是还「有效」 ------------------------ */
+  // 生成结果带着当时的参数。改了口令或强度却没重跑时，结果就是旧的：
+  // 这时候下载出去的是旧口令的图，用户却以为新口令已经生效 —— 比不显示更危险。
+  function encSig() {
+    const strength = Math.min(1, Math.max(0.01, (+$('#encRatio').value) / 100));
+    return $('#encPw').value + '|' + strength;
+  }
+
+  function encSyncStale() {
+    const st = state.enc;
+    const stale = !!st.outBlob && st.params !== encSig();
+    const was = !!st.stale;
+    st.stale = stale;
+    $('#encImgOut').closest('.ph').classList.toggle('stale', stale);
+    $('#encOutStale').hidden = !stale;
+    $('#encStale').hidden = !stale;
+    $('#encStats').classList.toggle('stale', stale);
+    ['#encDown', '#encCopyImg', '#encAgain', '#encTry'].forEach((id) => { $(id).disabled = stale; });
+    if (stale) {
+      // 备份串也是旧参数的产物，一起收起来，别让人复制走一把用不上的钥匙
+      $('#encRescue').hidden = true;
+      $('#encKeyBox').hidden = true;
+    } else if (was && st.outBlob) {
+      setKeyBox(st.keyMode || 'r');
+      $('#encKeyStr').textContent = st.keyStr;
+    }
+    $('#encRun').textContent = stale ? '按新参数重新生成' : '生成置乱图';
+    return stale;
+  }
+
   let ratioTimer = null;
   $('#encRatio').addEventListener('input', () => {
     syncRatioUI();
@@ -1614,7 +1687,8 @@
   function resetEnc() {
     state.enc = {
       file: null, imageData: null, hasAlpha: false, outBlob: null,
-      keyStr: '', origSize: 0, cache: null, runId: state.enc.runId + 1, params: '', lastVerify: null
+      keyStr: '', keyMode: '', keyPw: '', origSize: 0, cache: null, runId: state.enc.runId + 1,
+      params: '', stale: false, lastVerify: null
     };
     $('#encStage').hidden = true;
     $('#encStats').hidden = true;
@@ -1629,7 +1703,9 @@
     $('#encOutEmpty').hidden = false;
     $('#encOutMeta').textContent = '';
     $('#encPw').value = '';
+    $('#encMem').hidden = true;
     syncRatioUI();
+    encSyncStale();          // 结果是空的 → 顺手清掉过期态、恢复按钮和按钮文字
   }
 
   async function pickEncFile(file) {
@@ -1646,7 +1722,12 @@
       state.enc.cache = null;
       state.enc.outBlob = null;
       state.enc.params = '';
+      state.enc.keyMode = '';
+      state.enc.keyPw = '';
       state.enc.runId++;
+      // 口令属于「上一张图」。载入新图这一步自己把它清掉，不指望调用方先 reset 过 ——
+      // 否则漏掉任意一条路径，上一张的口令就会悄悄套到新图上。
+      $('#encPw').value = '';
 
       $('#encImgSrc').src = URL.createObjectURL(file);
       $('#encMeta').textContent = data.width + ' × ' + data.height + ' · ' + C.humanBytes(file.size) + (state.enc.hasAlpha ? ' · 含透明' : '');
@@ -1662,14 +1743,17 @@
       $('#encImgOut').removeAttribute('src');
       $('#encOutMeta').textContent = '';
       syncRatioUI();
-
-      const n = data.width * data.height;
-      if (n > 30e6) toast('这张图有 ' + (n / 1e6).toFixed(0) + ' 百万像素，处理会比较慢', 'info');
+      encSyncStale();
+      encMemNote();
       return true;
     } catch (e) { toast(e.message, 'err'); return false; }
   }
 
-  $('#encPw').addEventListener('input', () => { state.enc.cache = null; state.enc.params = ''; });
+  $('#encPw').addEventListener('input', () => {
+    state.enc.cache = null;        // 口令变了，派生结果作废（params 留着当「旧结果用的是哪一版」的记号）
+    encSyncStale();
+  });
+  $('#encVerify').addEventListener('change', encMemNote);
 
   async function generateEncrypt(opts) {
     opts = opts || {};
@@ -1690,6 +1774,8 @@
     const prog = $('#encProg');
     const btn = $('#encRun');
     btn.disabled = true;
+    // 跑的过程中别再让人把上一版结果拿走：新参数正在生效，旧产物随时会被替换
+    ['#encDown', '#encCopyImg', '#encAgain', '#encTry'].forEach((id) => { $(id).disabled = true; });
 
     try {
       const w = st.imageData.width, h = st.imageData.height;
@@ -1759,6 +1845,8 @@
       st.outBlob = blob;
       st.keyStr = keyStr;
       st.params = signature;
+      st.keyMode = cache.mode;
+      st.keyPw = pw;
 
       $('#encImgOut').src = URL.createObjectURL(blob);
       $('#encOutEmpty').hidden = true;
@@ -1792,7 +1880,9 @@
       toast(e.message || String(e), 'err');
       prog.hidden = true;
     } finally {
-      if (!stale()) btn.disabled = false;
+      // 无论成功还是失败，都让界面回到「当前参数 vs 现有结果」的真实关系上：
+      // 失败时旧结果还在，但它对应的已经不是框里的参数了，该标过期就标。
+      if (!stale()) { btn.disabled = false; encSyncStale(); }
     }
   }
 
@@ -1814,7 +1904,9 @@
     const st = state.enc;
     if (!st.outBlob) return;
     const f = new File([st.outBlob], baseName(st.file.name) + '.scrambled.png', { type: 'image/png' });
-    const pw = st.cache ? (st.cache.pw || '') : '';
+    // 用「生成这张图时用的口令」，不是输入框里现在那个 —— 改了口令又改回来的情况下
+    // 派生缓存已经作废，只有这里记下来的那份才对得上这张图。
+    const pw = st.keyPw || '';
     resetDec();                 // 只重置还原侧，打乱的结果留在上面，随时还能回来下载
     if (await pickDecFile(f)) {
       openPane('dec');
@@ -1966,6 +2058,7 @@
     $('#decOutEmpty').hidden = false;
     $('#decPw').value = '';
     $('#decKeyInput').value = '';
+    $('#decMem').hidden = true;
   }
 
   async function pickDecFile(file) {
@@ -1976,6 +2069,9 @@
       state.dec.file = file;
       state.dec.bytes = buf;
       state.dec.outBlob = null;
+      // 同 enc：口令和粘贴的恢复码都属于上一张图，载入新图这一步自己清掉
+      $('#decPw').value = '';
+      $('#decKeyInput').value = '';
 
       const text = C.pngGetText(buf, 'wbenc');
       let header = null;
@@ -2012,6 +2108,7 @@
       $('#decKeyRow').hidden = !!header;
       $('#decPwRow').hidden = !(header && header.m === 'p');
       $('#decNoMeta').hidden = !!header;
+      setMemNote($('#decMem'), w, h, 4, '还原');
 
       if (header && header.m === 'r') toast('这张图没设口令，直接点「开始还原」即可', 'info');
       else if (metaFromClip) toast('标记跟着剪贴板一起过来了：填上口令即可还原', 'info');
