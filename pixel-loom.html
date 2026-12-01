@@ -125,6 +125,16 @@
   .drop strong{font-weight:600}
   .drop .link{color:var(--accent);font-weight:560}
   .drop small{color:#9a9aae;font-size:12.5px}
+  /* 窄屏上「· 复制了图直接按 ⌘V」会掉出一个孤零零的 ⌘V，改成有意折行 */
+  .br-m{display:none}
+  @media (max-width:520px){
+    .drop{padding:22px 14px}
+    .drop .paste{display:block;margin-top:2px;color:#9a9aae}
+    .drop .dot-m{display:none}
+    .drop .br-m{display:block}
+    .drop small{text-wrap:balance}
+    .drop>div{text-wrap:balance}
+  }
   .drop.compact{padding:14px 16px;flex-direction:row;gap:10px;justify-content:flex-start;text-align:left}
   .drop.compact svg{width:18px;height:18px;margin:0}
   .drop.compact small{display:none}
@@ -140,12 +150,6 @@
   }
   .ph img{max-width:100%;max-height:100%;display:block;image-rendering:auto}
   .ph img:not([src]){display:none}   /* 还没结果时别显示破图图标，交给 .empty 提示 */
-  .ph.checker{
-    background-image:
-      linear-gradient(45deg,#ececf2 25%,transparent 25%,transparent 75%,#ececf2 75%),
-      linear-gradient(45deg,#ececf2 25%,transparent 25%,transparent 75%,#ececf2 75%);
-    background-size:16px 16px;background-position:0 0,8px 8px;background-color:#fff;
-  }
   .ph .empty{color:#a8a8bb;font-size:13px;position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
   /* 参数改过、结果还没重跑：把那张图压灰再盖一层说明，别让人当成新口令的产物 */
   .ph.stale img{opacity:.25;filter:saturate(.2)}
@@ -224,7 +228,9 @@
   @media (max-width:720px){.stats{grid-template-columns:repeat(2,1fr)}}
   .stat{background:#fafafd;border:1px solid var(--line-2);border-radius:11px;padding:11px 13px}
   .stat span{display:block;font-size:11.5px;color:var(--muted);margin-bottom:3px}
-  .stat b{font-size:15px;font-weight:650;letter-spacing:-.2px;font-variant-numeric:tabular-nums}
+  .stat b{font-size:15px;font-weight:650;letter-spacing:-.2px;font-variant-numeric:tabular-nums;white-space:nowrap}
+  /* 体积这类「原图 → 结果」在手机上会折成两行，拆成主值和注释更稳 */
+  .stat i{display:block;font-style:normal;font-size:11px;color:var(--muted);margin-top:2px;white-space:nowrap}
   .stat b.good{color:var(--good)}
   .stat b.bad{color:var(--bad)}
 
@@ -275,12 +281,14 @@
 
   /* ---------- toast ---------- */
   .toast{
-    position:fixed;left:50%;bottom:30px;transform:translate(-50%,16px);
+    /* 不用 left:50% + translate：那样可用宽度只剩半屏，手机上会把一句话硬折成两行 */
+    position:fixed;left:0;right:0;bottom:30px;margin:0 auto;width:fit-content;
     background:#23232e;color:#fff;font-size:13.5px;padding:10px 18px;border-radius:11px;
     box-shadow:0 12px 30px -12px rgba(0,0,0,.5);opacity:0;pointer-events:none;transition:.22s;
     max-width:min(90vw,560px);text-align:center;z-index:50;
+    transform:translateY(16px);
   }
-  .toast.show{opacity:1;transform:translate(-50%,0)}
+  .toast.show{opacity:1;transform:translateY(0)}
   .toast.err{background:#b3302f}
   .toast.ok{background:#148a58}
 
@@ -289,12 +297,6 @@
     margin-top:34px;padding:18px 20px;border-radius:14px;
     background:rgba(255,255,255,.55);border:1px solid var(--line);
   }
-  .legal h2{
-    margin:0 0 10px;font-size:13px;font-weight:640;color:var(--muted);
-    letter-spacing:.06em;text-transform:uppercase;
-    display:flex;align-items:center;gap:7px;
-  }
-  .legal h2 svg{width:14px;height:14px;stroke:var(--muted)}
   .legal ul{margin:0;padding:0;list-style:none;display:grid;gap:7px}
   .legal li{
     font-size:12.5px;line-height:1.7;color:var(--muted);
@@ -302,13 +304,87 @@
   }
   .legal li::before{content:'·';position:absolute;left:4px;color:#b5b5c6;font-weight:700}
 
+  /* ---------- 工具切换 ---------- */
+  /* 图片和视频是两件事，页面上同时摆两个大拖放区会让人先做选择题。
+     分段切一次只露一个，视频也终于和图片平起平坐了。 */
+  .tools{display:inline-flex;gap:4px;padding:4px;background:#ececf3;border:1px solid var(--line);border-radius:13px;margin-bottom:12px}
+  .tool{
+    appearance:none;border:0;background:none;font:inherit;font-size:13.5px;font-weight:620;
+    color:var(--muted);border-radius:9px;padding:8px 16px;cursor:pointer;
+    display:inline-flex;align-items:center;gap:7px;transition:.15s;
+  }
+  .tool svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  .tool:hover{color:var(--text)}
+  .tool:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .tool.on{background:#fff;color:var(--text);box-shadow:0 1px 2px rgba(20,20,50,.08),0 5px 12px -8px rgba(20,20,50,.35)}
+  .tool .vtag{font-size:9.5px;padding:1px 5px;letter-spacing:.05em}
+  @media (max-width:520px){.tools{display:flex}.tool{flex:1;justify-content:center;padding:9px 6px}}
+  .trust{display:flex;align-items:center;gap:7px;margin:0 0 16px;font-size:12.5px;color:var(--muted)}
+  .trust svg{width:14px;height:14px;flex:0 0 auto;stroke:var(--good);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+  /* ---------- 口令：显示 / 隐藏 ---------- */
+  .field>label{font-size:12.5px;color:var(--muted);font-weight:560}
+  .pww{position:relative;display:block}
+  .pww input{padding-right:56px}
+  .pwtoggle{
+    position:absolute;right:4px;top:50%;transform:translateY(-50%);
+    appearance:none;border:0;background:none;font:inherit;font-size:12px;line-height:1;
+    color:#8b8ba0;padding:7px 8px;border-radius:7px;cursor:pointer;
+  }
+  .pwtoggle:hover{color:var(--accent);background:var(--accent-soft)}
+  .pair{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:16px}
+  @media (max-width:640px){.pair{grid-template-columns:1fr;margin-top:14px;gap:12px}}
+
+  /* 次要动作不跟主按钮抢位置 */
+  .btn.text{background:none;border-color:transparent;color:var(--muted);padding:10px 8px;font-weight:560}
+  .btn.text:hover{background:none;color:var(--accent)}
+  .btn.text:disabled{color:#b0b0c0}
+  .actions .first{order:-1}
+
+  /* ---------- 使用须知：一行信任 + 折叠条款 ---------- */
+  .legal-lead{display:flex;gap:8px;align-items:flex-start;margin:0;font-size:12.5px;line-height:1.7;color:#5c5c72}
+  .legal-lead svg{width:15px;height:15px;flex:0 0 auto;margin-top:2px;stroke:var(--good);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .legal-lead b{color:#3a3a4d}
+  .legal-more{margin-top:9px;padding-top:8px;border-top:1px solid var(--line-2)}
+  .legal-more>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);font-weight:560}
+  .legal-more>summary::-webkit-details-marker{display:none}
+  .legal-more>summary::after{content:"＋";color:#b5b5c6;font-weight:400}
+  .legal-more[open]>summary::after{content:"−"}
+  .legal-more ul{margin-top:10px}
+
+  /* 手机：前后两张图保持并排，别把「搅烂了」这个对比拆成两屏 */
+  @media (max-width:720px){
+    .grid2{grid-template-columns:1fr 1fr;gap:10px}
+    .ph{height:150px}
+    /* 两列都很窄：说明改成上下两行，左右两张卡的基线才对得齐 */
+    figcaption{flex-direction:column;gap:0;font-size:11.5px}
+    figcaption b{font-size:11.5px}
+    .stat b{font-size:14px}
+  }
+
   /* ---------- 视频打包 ---------- */
   #videoCard{margin-top:18px;outline:2px dashed transparent;outline-offset:-7px;transition:outline-color .16s}
   #videoCard.dropping{outline-color:var(--accent)}
   .vhead{display:flex;align-items:center;gap:9px;margin-bottom:5px}
   .vhead h2{margin:0;font-size:15px;font-weight:660;letter-spacing:-.1px}
   .vtag{font-size:10.5px;font-weight:640;letter-spacing:.04em;padding:2.5px 7px;border-radius:99px;background:var(--accent-soft);color:var(--accent)}
-  .vlead{margin:0 0 14px;font-size:12.5px;line-height:1.65;color:var(--muted)}
+  .vlead{margin:0 0 10px;font-size:12.5px;line-height:1.65;color:var(--muted)}
+  /* 打包的细节说明收起来：默认只留「它会变成什么」和一条发之前必看的警告 */
+  .vmore{margin:0 0 14px;font-size:12.5px;color:var(--muted)}
+  .vmore>summary{cursor:pointer;list-style:none;display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:#5a5a94;font-weight:560}
+  .vmore>summary::-webkit-details-marker{display:none}
+  .vmore>summary::after{content:"＋";color:#a5a5ba;font-weight:400}
+  .vmore[open]>summary::after{content:"−"}
+  .vmore ul{margin:8px 0 0;padding-left:16px;line-height:1.75}
+  .vmore li{margin:0 0 3px}
+  .vmore b{color:#4d4d95}
+  .vship{
+    display:flex;gap:8px;align-items:flex-start;margin:0 0 14px;padding:9px 12px;
+    font-size:12.5px;line-height:1.65;color:#7a571e;background:#fdf7ec;
+    border:1px solid #f2e4cb;border-radius:10px;
+  }
+  .vship svg{width:15px;height:15px;flex:0 0 auto;margin-top:2px;stroke:#a37b2c;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  .vship b{color:#6b4a16}
   .vfile{display:flex;align-items:center;gap:12px;padding:11px 12px;border:1px solid var(--line);border-radius:13px;background:#fafafd}
   .vfile .vic{width:42px;height:42px;flex:0 0 auto;border-radius:10px;background:#eef0f7;display:grid;place-items:center}
   .vfile .vic svg{width:19px;height:19px;stroke:#8b8ba6}
@@ -325,6 +401,10 @@
   .vnote b{color:#40405a;font-weight:600}
   .vnote.warn{background:#fdf7ec;border-color:#f2e4cb;color:#7a571e}
   .vnote.warn b{color:#6b4a16}
+  /* 干完了：换成一句「已经好了 + 下一步」，而不是继续说「将会生成」
+     绿色只用在成功后，和进度条、toast 的语义保持一致 */
+  .vnote.done{background:#f2faf6;border-color:#d5ebdf;color:#1f6b4c}
+  .vnote.done b{color:#175f43}
   .vnote .dim{color:#8e8ea4;font-size:12px}
   .vplay{margin-top:16px}
   .vplay video{width:100%;max-height:440px;display:block;border-radius:12px;background:#000;border:1px solid var(--line)}
@@ -344,11 +424,29 @@
     <div class="logo"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
     <div>
       <h1>像素置乱器</h1>
-      <p class="sub">把像素搅成噪声、搅多少由你定 —— 而且随时能逐像素还原。</p>
+      <p class="sub">把图片搅成噪声、把视频封成雪花 —— 想原样取回，只差一句口令。</p>
     </div>
   </header>
 
-  <!-- ============ 入口：一张图，两个动作 ============ -->
+  <!-- 两个工具，一次只露一个。拖进来的文件类型不对时会自动切过去 -->
+  <div class="tools" role="tablist" aria-label="选择工具">
+    <button class="tool on" id="toolImage" role="tab" aria-selected="true" aria-controls="imageWrap howto">
+      <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8.5" cy="8.5" r="1.6"/><path d="M21 15.5l-4.5-4.5L7 20.5"/></svg>
+      图片置乱
+    </button>
+    <button class="tool" id="toolVideo" role="tab" aria-selected="false" aria-controls="videoCard">
+      <svg viewBox="0 0 24 24"><rect x="2.5" y="5.5" width="19" height="13" rx="2.5"/><path d="M10.2 9.4l4.6 2.6-4.6 2.6z"/></svg>
+      视频打包<span class="vtag">BETA</span>
+    </button>
+  </div>
+
+  <p class="trust">
+    <svg viewBox="0 0 24 24"><path d="M12 3l8 4v5c0 4.6-3.4 8.4-8 9-4.6-.6-8-4.4-8-9V7l8-4z"/><path d="M8.8 12.2l2.2 2.2 4.2-4.2"/></svg>
+    全部在你的浏览器里跑 —— 图片和视频都不上传、不存储
+  </p>
+
+  <!-- ============ 图片：一张图，两个动作 ============ -->
+  <div id="imageWrap" role="tabpanel" aria-labelledby="toolImage">
   <section id="pickCard" class="card">
     <div class="drop" id="pickDrop" role="button" tabindex="0">
       <input type="file" id="pickFile" accept="image/*" hidden>
@@ -356,8 +454,8 @@
         <rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8.5" cy="8.5" r="1.6"/>
         <path d="M21 15.5l-4.5-4.5L7 20.5"/>
       </svg>
-      <div><strong>拖入图片</strong> 或 <span class="link">点击选择</span> · 复制了图直接按 ⌘V</div>
-      <small>JPG / PNG / WebP / GIF / BMP · 输出为无损 PNG</small>
+      <div><strong>拖入图片</strong> 或 <span class="link">点击选择</span><span class="dot-m"> · </span><span class="paste">复制了图直接按 ⌘V</span></div>
+      <small>JPG / PNG / WebP / GIF / BMP<span class="dot-m"> · </span><br class="br-m">输出为无损 PNG</small>
     </div>
 
     <div id="pickStage" hidden>
@@ -393,7 +491,7 @@
             <figcaption><b>原图</b><span id="encMeta"></span></figcaption>
           </figure>
           <figure class="prev">
-            <div class="ph checker">
+            <div class="ph">
               <img id="encImgOut" alt="置乱结果">
               <div class="empty" id="encOutEmpty">待生成</div>
               <div class="staleTag" id="encOutStale" hidden>参数改过了<br>这张还是旧参数的图</div>
@@ -414,19 +512,23 @@
         </div>
 
         <div class="row">
-          <label class="field">
-            <span>口令（可选）</span>
-            <input type="password" id="encPw" placeholder="留空：密钥写进图里，任何人都能还原" autocomplete="off">
-          </label>
+          <div class="field">
+            <label for="encPw">口令（可选）</label>
+            <span class="pww">
+              <input type="password" id="encPw" placeholder="留空：钥匙写进图里，谁都能还原" autocomplete="off">
+              <button type="button" class="pwtoggle" data-for="encPw" aria-pressed="false">显示</button>
+            </span>
+          </div>
           <label class="chk"><input type="checkbox" id="encVerify" checked> 生成后校验可逆性</label>
         </div>
 
+        <!-- 顺序 = 主次：下载排第一，重做退到最后一格，手机上折行也不会顶上来 -->
         <div class="actions">
-          <button class="btn primary" id="encRun">生成置乱图</button>
           <button class="btn ghost" id="encDown" hidden>下载 PNG</button>
-          <button class="btn ghost" id="encCopyImg" hidden>复制图片</button>
-          <button class="btn ghost" id="encAgain" hidden>新窗口查看</button>
-          <button class="btn ghost" id="encTry" hidden>试还原</button>
+          <button class="btn ghost small" id="encCopyImg" hidden>复制图片</button>
+          <button class="btn ghost small" id="encAgain" hidden>新窗口</button>
+          <button class="btn text" id="encTry" hidden>试还原</button>
+          <button class="btn primary" id="encRun">生成置乱图</button>
         </div>
 
         <div class="progress" id="encProg" hidden><div class="bar"><i></i></div><span class="pct">0%</span></div>
@@ -457,7 +559,7 @@
       <div id="decStage" hidden>
         <div class="grid2">
           <figure class="prev">
-            <div class="ph checker"><img id="decImgSrc" alt="置乱图"></div>
+            <div class="ph"><img id="decImgSrc" alt="置乱图"></div>
             <figcaption><b>置乱图</b><span id="decMeta"></span></figcaption>
           </figure>
           <figure class="prev">
@@ -472,10 +574,13 @@
         <div class="warn" id="decMem" hidden></div>
 
         <div class="row" id="decPwRow" hidden>
-          <label class="field">
-            <span>口令</span>
-            <input type="password" id="decPw" placeholder="加密时设置的口令" autocomplete="off">
-          </label>
+          <div class="field">
+            <label for="decPw">口令</label>
+            <span class="pww">
+              <input type="password" id="decPw" placeholder="加密时设置的口令" autocomplete="off">
+              <button type="button" class="pwtoggle" data-for="decPw" aria-pressed="false">显示</button>
+            </span>
+          </div>
         </div>
 
         <div class="warn" id="decNoMeta" hidden>
@@ -491,10 +596,10 @@
         </div>
 
         <div class="actions">
-          <button class="btn primary" id="decRun">开始还原</button>
           <button class="btn ghost" id="decDown" hidden>下载 PNG</button>
-          <button class="btn ghost" id="decCopyImg" hidden>复制图片</button>
-          <button class="btn ghost" id="decAgain" hidden>新窗口查看</button>
+          <button class="btn ghost small" id="decCopyImg" hidden>复制图片</button>
+          <button class="btn text" id="decAgain" hidden>新窗口</button>
+          <button class="btn primary" id="decRun">开始还原</button>
         </div>
 
         <div class="progress" id="decProg" hidden><div class="bar"><i></i></div><span class="pct">0%</span></div>
@@ -502,15 +607,26 @@
       </div>
     </div>
   </section>
+  </div>
 
   <!-- ============ 视频：封成一段只能播噪音的文件 ============ -->
-  <section class="card" id="videoCard">
+  <section class="card" id="videoCard" role="tabpanel" aria-labelledby="toolVideo" hidden>
     <div class="vhead">
       <h2>视频打包</h2>
-      <span class="vtag">BETA</span>
     </div>
-    <p class="vlead">把一段视频封进「只能播放噪音」的文件里，体积只多出那几秒雪花（最多再加 1 MB 的填充）。用它自己的口令，才能把原视频逐字节取回来。<br>
-      原片<b>文件名和长度也会一起加密</b>，体积也会补到整 MB —— 光看这个文件，看不出里面装的是什么、有多大。发出去请走微信<b>「文件」</b>通道，别走「视频」—— 后者会重新编码，密文会被一起丢掉。</p>
+    <p class="vlead">把一段视频封进「只能播雪花」的 MP4 里，用打包时那句口令，才能把原片逐字节取回来。</p>
+    <p class="vship">
+      <svg viewBox="0 0 24 24"><path d="M12 4.5l9 15.5H3z"/><path d="M12 10v4"/><circle cx="12" cy="17" r=".4"/></svg>
+      <span>发微信必须走<b>「文件」</b>通道 —— 走「视频」会被重新编码，密文就一起没了。</span>
+    </p>
+    <details class="vmore">
+      <summary>打包之后，这个文件长什么样？</summary>
+      <ul>
+        <li>开头 1.2 秒是雪花，双击就能播；后面是无法播放的加密数据。</li>
+        <li>原片的<b>文件名和长度也一起加密</b>，体积补到整 MB —— 光看文件，看不出里面是什么、有多大。</li>
+        <li>口令<b>没有找回途径</b>：忘了就再也取不回原片，这也是它安全的原因。</li>
+      </ul>
+    </details>
 
     <div class="drop" id="vDrop" role="button" tabindex="0">
       <input type="file" id="vFile" accept="video/*,.mp4,.mov,.m4v,.plv" hidden>
@@ -535,15 +651,27 @@
 
       <div class="vbody">
         <div class="vnote" id="vNote"></div>
-        <div class="row">
-          <label class="field">
-            <span>口令</span>
-            <input type="password" id="vPw" placeholder="至少 6 位；忘了就再也解不开" autocomplete="new-password">
-          </label>
+        <div class="vnote warn" id="vPwChanged" hidden></div>
+        <div class="pair" id="vPwRow">
+          <div class="field">
+            <label for="vPw">口令</label>
+            <span class="pww">
+              <input type="password" id="vPw" placeholder="至少 6 位；忘了就再也解不开" autocomplete="new-password">
+              <button type="button" class="pwtoggle" data-for="vPw" aria-pressed="false">显示</button>
+            </span>
+          </div>
+          <!-- 打包打错一个字符就永久取不回来，所以多要一遍；还原时不需要 -->
+          <div class="field" id="vPw2Field">
+            <label for="vPw2">再输一次</label>
+            <span class="pww">
+              <input type="password" id="vPw2" placeholder="和左边一致才能开始" autocomplete="new-password">
+              <button type="button" class="pwtoggle" data-for="vPw2" aria-pressed="false">显示</button>
+            </span>
+          </div>
         </div>
         <div class="actions">
+          <button class="btn ghost" id="vDown" hidden>下载视频</button>
           <button class="btn primary" id="vRun">开始打包</button>
-          <button class="btn ghost" id="vDown" hidden>下载</button>
         </div>
         <div class="vbar" id="vProg" hidden><div class="bar"><i></i></div><span class="pct">0%</span></div>
         <div class="vplay" id="vPlay" hidden>
@@ -554,7 +682,7 @@
     </div>
   </section>
 
-  <details class="howto">
+  <details class="howto" id="howto">
     <summary>它到底做了什么？</summary>
     <div class="body">
       <div class="steps">
@@ -587,24 +715,23 @@
 
   <!-- ================= 使用须知 ================= -->
   <footer class="legal">
-    <h2>
-      <svg viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M12 3l8 4v5c0 4.6-3.4 8.4-8 9-4.6-.6-8-4.4-8-9V7l8-4z"/>
-        <path d="M12 9v4"/><circle cx="12" cy="16.2" r=".4"/>
-      </svg>
-      使用须知与免责声明
-    </h2>
-    <ul>
-      <li><b>本地处理，无数据收集：</b>本工具的全部计算均在你的浏览器内完成，<b>任何图片和视频都不会被上传或存储</b>，工具作者无法知晓、记录或控制使用者处理的具体内容。</li>
-      <li><b>用途限定：</b>本工具仅供个人学习研究与合法的隐私保护用途（如保护个人照片不被随手查看）。使用前请了解并遵守所在地区的法律法规。</li>
-      <li><b>禁止滥用：</b>严禁将本工具用于制作、传播、隐藏任何违法违规内容。违规使用产生的一切行为及后果，均由使用者自行承担。</li>
-      <li><b>责任划分：</b>本工具按"现状"提供，作者不对滥用行为承担责任，也不参与、不知晓、不协助任何具体使用场景下的内容处理。</li>
-      <li><b>安全性提示：</b>本工具未经密码学审计，不构成可靠的保密方案，请勿用于保护真正机密的信息；处理后原图的 EXIF 等元数据会丢失。</li>
-    </ul>
+    <p class="legal-lead">
+      <svg viewBox="0 0 24 24"><path d="M12 3l8 4v5c0 4.6-3.4 8.4-8 9-4.6-.6-8-4.4-8-9V7l8-4z"/><path d="M8.8 12.2l2.2 2.2 4.2-4.2"/></svg>
+      <span><b>本地处理，无数据收集。</b>全部计算在你的浏览器内完成，图片和视频都不会被上传或存储，作者看不到你处理的内容。</span>
+    </p>
+    <details class="legal-more">
+      <summary>使用须知与免责声明</summary>
+      <ul>
+        <li><b>用途限定：</b>本工具仅供个人学习研究与合法的隐私保护用途（如保护个人照片不被随手查看）。使用前请了解并遵守所在地区的法律法规。</li>
+        <li><b>禁止滥用：</b>严禁将本工具用于制作、传播、隐藏任何违法违规内容。违规使用产生的一切行为及后果，均由使用者自行承担。</li>
+        <li><b>责任划分：</b>本工具按"现状"提供，作者不对滥用行为承担责任，也不参与、不知晓、不协助任何具体使用场景下的内容处理。</li>
+        <li><b>安全性提示：</b>本工具未经密码学审计，不构成可靠的保密方案，请勿用于保护真正机密的信息；处理后原图的 EXIF 等元数据会丢失。</li>
+      </ul>
+    </details>
   </footer>
 </div>
 
-<div class="toast" id="toast"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <!-- 内置诱饵：一段 320×180、1.2 秒的灰度雪花（H.264 MP4，约 105 KB）。
      每个打包结果都以它开头，所以双击播出来的都是同一段噪点，看不出原片。 -->
@@ -1293,6 +1420,64 @@
     dec: { file: null, bytes: null, header: null, outBlob: null, runId: 0 }
   };
 
+  /* ----------------------- 图片 / 视频 切换 ------------------------- */
+  // 两个工具共用一页，但一次只露一个。同时摆两个大拖放区，等于先让用户
+  // 做一道「我是来干嘛的」选择题；分开之后视频也终于有了自己的位置。
+  const TOOL = { image: ['#imageWrap', '#howto'], video: ['#videoCard'] };
+  const TOOL_BTN = { image: '#toolImage', video: '#toolVideo' };
+  let toolNow = 'image';
+
+  function showTool(which, opts) {
+    if (!TOOL[which]) which = 'image';
+    toolNow = which;
+    // 先全部收起，再露出当前这个 —— howto 挂在图片页名下，只遍历当前工具会漏掉它
+    Object.keys(TOOL).forEach((k) => TOOL[k].forEach((sel) => { $(sel).hidden = true; }));
+    TOOL[which].forEach((sel) => { $(sel).hidden = false; });
+    Object.keys(TOOL).forEach((k) => {
+      const on = k === which;
+      const b = $(TOOL_BTN[k]);
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+      b.tabIndex = on ? 0 : -1;
+    });
+    if (!opts || !opts.silent) {
+      // 地址栏留个 #video：发给别人时能直接落在视频页
+      try {
+        history.replaceState(null, '', which === 'video' ? '#video' : location.pathname + location.search);
+      } catch (e) { /* 某些 file:// 环境不让改地址，不影响使用 */ }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  $('#toolImage').addEventListener('click', () => showTool('image'));
+  $('#toolVideo').addEventListener('click', () => showTool('video'));
+  $('.tools').addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    const next = toolNow === 'image' ? 'video' : 'image';
+    showTool(next);
+    $(TOOL_BTN[next]).focus();
+    e.preventDefault();
+  });
+
+  // 口令框的「显示 / 隐藏」：打错一个字符是不可逆的，至少让人看一眼。
+  document.querySelectorAll('.pwtoggle').forEach((b) => {
+    b.addEventListener('click', () => {
+      const inp = document.getElementById(b.dataset.for);
+      if (!inp) return;
+      const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      b.textContent = show ? '隐藏' : '显示';
+      b.setAttribute('aria-pressed', show ? 'true' : 'false');
+      b.setAttribute('aria-label', (show ? '隐藏' : '显示') + '口令');
+      inp.focus();
+    });
+  });
+
+  const btnKind = (el, kind) => {
+    el.classList.toggle('primary', kind === 'primary');
+    el.classList.toggle('ghost', kind === 'ghost');
+  };
+
   /* ----------------------------- 小工具 ----------------------------- */
   function toast(msg, kind) {
     const box = $('#toast');
@@ -1380,8 +1565,9 @@
     return C.sha256(buf).subarray(0, 8);
   };
 
-  function statCard(label, value, cls) {
-    return '<div class="stat"><span>' + label + '</span><b class="' + (cls || '') + '">' + value + '</b></div>';
+  function statCard(label, value, cls, note) {
+    return '<div class="stat"><span>' + label + '</span><b class="' + (cls || '') + '">' + value + '</b>'
+      + (note ? '<i>' + note + '</i>' : '') + '</div>';
   }
 
   /* ------------------- 入口：一张图，两个动作 ---------------------- */
@@ -1429,6 +1615,13 @@
 
   async function pickFile(file, fromPaste) {
     if (!file) return;
+    // 拖错地方不用重来：视频直接交给视频页（图片反过来在 vPick 里处理）
+    if (/^video\//.test(file.type) || /\.(mp4|mov|m4v|plv)$/i.test(file.name || '')) {
+      showTool('video');
+      vPick(file);
+      return;
+    }
+    if (toolNow !== 'image') showTool('image');   // 在视频页按 ⌘V 粘图片也能落回来
     // 标记只跟着「这一次粘贴」走。拖入或点选的新图不能沿用上一张的标记，
     // 否则等于拿错配方去解另一张图。
     if (!fromPaste) clipHeader = null;
@@ -1566,14 +1759,16 @@
     const s = Math.max(0.01, v / 100);
     const est = C.changedRatioOf(s, C.PERM_ROUNDS);
     let mood;
-    if (v >= 95) mood = '几乎全毁：和 100% 肉眼分不出';
+    if (v >= 100) mood = '全毁：每个像素都被改写';
+    else if (v >= 95) mood = '几乎全毁：和 100% 肉眼分不出';
     else if (v >= 80) mood = '几乎认不出：只剩零星色块';
     else if (v >= 60) mood = '重度打乱：结构碎光，隐约有点明暗';
     else if (v >= 35) mood = '明显打乱：细节成噪点，画面还认得出';
     else if (v >= 15) mood = '轻度打乱：像一层椒盐噪点，图案清楚';
     else mood = '极轻：几乎就是原图，多点噪点';
-    const pct = est >= 0.9999 ? '≈100' : Math.round(est * 100);
-    $('#encRatioHint').textContent = mood + ' · 实际约 ' + pct + '% 像素会被改写';
+    const pct = est >= 0.9999 ? 100 : Math.round(est * 100);
+    // 100% 时「全毁」和数字说的是同一件事，再报一遍只会读成口吃
+    $('#encRatioHint').textContent = v >= 100 ? mood : mood + ' · 实际改写 ' + pct + '% 的像素';
   }
 
   /* ------------------------ 体积 / 内存预警 -------------------------- */
@@ -1627,7 +1822,20 @@
       setKeyBox(st.keyMode || 'r');
       $('#encKeyStr').textContent = st.keyStr;
     }
-    $('#encRun').textContent = stale ? '按新参数重新生成' : '生成置乱图';
+    // 主次跟着「现在该干什么」走：没结果或结果过期 → 生成是主按钮；
+    // 结果是最新的 → 下载才是下一步，重做退成灰的、排到最后。
+    const run = $('#encRun'), down = $('#encDown');
+    if (!st.outBlob || stale) {
+      btnKind(run, 'primary');
+      run.classList.add('first');
+      run.textContent = st.outBlob ? '按新参数重新生成' : '生成置乱图';
+      btnKind(down, 'ghost');
+    } else {
+      btnKind(run, 'ghost');
+      run.classList.remove('first');
+      run.textContent = '重新生成';
+      btnKind(down, 'primary');
+    }
     return stale;
   }
 
@@ -1856,10 +2064,11 @@
       $('#encStats').innerHTML = [
         statCard('像素改变率', (stats.pixelRatio * 100).toFixed(2) + '%',
           stats.pixelRatio > 0.999 ? 'good' : ''),
-        statCard('平均每像素改变通道', stats.bytesPerPixel.toFixed(2) + ' / 4'),
+        statCard('平均改动通道', stats.bytesPerPixel.toFixed(2) + ' / 4'),
         statCard('往返校验', verified === null ? '未校验' : (verified ? '逐字节一致 ✓' : '失败 ✗'),
           verified === null ? '' : (verified ? 'good' : 'bad')),
-        statCard('文件体积', C.humanBytes(st.origSize) + ' → ' + C.humanBytes(blob.size))
+        // 体积拆成主值和注释：手机上「1.56 MB → 5.34 MB」会折成两行，看着像出错
+        statCard('文件体积', C.humanBytes(blob.size), '', '原图 ' + C.humanBytes(st.origSize))
       ].join('');
 
       $('#encDown').hidden = false;
@@ -1873,8 +2082,8 @@
       setTimeout(() => { if (!stale()) prog.hidden = true; }, 500);
 
       if (!opts.auto) {
-        toast(verified === false ? '校验失败，请重试' : '置乱图已生成，可在线查看或下载',
-          verified === false ? 'err' : 'ok');
+        if (verified === false) toast('校验失败，请重试', 'err');
+        else toast('已生成 · ' + C.humanBytes(blob.size) + (verified ? ' · 校验通过' : ''), 'ok');
       }
     } catch (e) {
       toast(e.message || String(e), 'err');
@@ -2059,6 +2268,9 @@
     $('#decPw').value = '';
     $('#decKeyInput').value = '';
     $('#decMem').hidden = true;
+    btnKind($('#decRun'), 'primary');
+    btnKind($('#decDown'), 'ghost');
+    $('#decRun').textContent = '开始还原';
   }
 
   async function pickDecFile(file) {
@@ -2214,6 +2426,11 @@
         statCard('文件体积', C.humanBytes(blob.size))
       ].join('');
 
+      // 还原完成，下一步是拿图：下载升为主色，重跑退到后面
+      btnKind($('#decDown'), 'primary');
+      btnKind($('#decRun'), 'ghost');
+      $('#decRun').textContent = '再还原一次';
+
       setBar(prog, 1, '完成');
       setTimeout(() => { if (!stale()) prog.hidden = true; }, 500);
       toast(fpOk ? '已还原，指纹校验通过' : '已还原，但这张图没有指纹，无法校验结果',
@@ -2294,7 +2511,7 @@
     META: 256, TAG: 16,
     // 打包前先补到整 MB，让"文件多大"只剩档位信息
     PAD: 1024 * 1024,
-    mode: null, file: null, head: null, outBlob: null, outName: '', decoy: null, busy: false,
+    mode: null, file: null, head: null, outBlob: null, outName: '', pwUsed: '', decoy: null, busy: false,
   };
   let vToken = 0;
   const enc8 = new TextEncoder();
@@ -2557,15 +2774,30 @@
     });
   }
 
+  // 口令框按模式走：打包要两遍，还原只要一遍；文件根本打不开时干脆不摆
+  function vPwUI(mode) {
+    $('#vPwRow').hidden = !mode;
+    $('#vPw2Field').hidden = mode !== 'enc';
+    const pw = $('#vPw');
+    pw.placeholder = mode === 'enc' ? '至少 6 位；忘了就再也解不开' : '打包时设的口令';
+    pw.setAttribute('autocomplete', mode === 'enc' ? 'new-password' : 'off');
+    if (mode !== 'enc') $('#vPw2').value = '';
+  }
+
   function vReset() {
     VID.file = null; VID.head = null; VID.mode = null;
-    VID.outBlob = null; VID.outName = '';
+    VID.outBlob = null; VID.outName = ''; VID.pwUsed = '';
     vToken++;
     $('#vPw').value = '';
+    $('#vPw2').value = '';
+    $('#vPwChanged').hidden = true;
+    vPwUI(null);
     $('#vDown').hidden = true;
     $('#vPlay').hidden = true;
     $('#vProg').hidden = true;
     $('#vRun').disabled = false;
+    btnKind($('#vRun'), 'primary');
+    btnKind($('#vDown'), 'ghost');
     const v = $('#vOut');
     if (v.src) { URL.revokeObjectURL(v.src); v.removeAttribute('src'); v.load(); }
     $('#vStage').hidden = true;
@@ -2574,6 +2806,12 @@
 
   async function vPick(file) {
     if (!file) return;
+    // 拖错页不用重来：图片交回图片页
+    if (/^image\//.test(file.type) || /\.(png|jpe?g|webp|gif|bmp)$/i.test(file.name || '')) {
+      showTool('image');
+      pickFile(file);
+      return;
+    }
     if (VID.busy) { toast('正在处理上一个文件，等它跑完再换', 'err'); return; }
     vReset();                    // 会作废上一次还没跑完的识别
     const mine = ++vToken;       // 本次的序号，异步回来后用它判断有没有被换掉
@@ -2596,6 +2834,7 @@
         + '<br><span class="dim">它也不会被重新打包（那样只会在密文外面再套一层）。找到原片重新打一次就行。</span>';
       $('#vRun').textContent = '打不开';
       $('#vRun').disabled = true;
+      vPwUI(null);
       return;
     }
     if (box) {
@@ -2607,6 +2846,7 @@
         $('#vNote').textContent = '这个文件里有本工具的标记，但头部损坏了 —— 多半是在传输中被截断或改写。';
         $('#vRun').textContent = '读不出来';
         $('#vRun').disabled = true;
+        vPwUI(null);
         return;
       }
       VID.mode = 'dec'; VID.head = head;
@@ -2616,6 +2856,7 @@
         + '不输口令看不出里面是什么。输入当时的<b>口令</b>，就能看到原片名字，并把它逐字节取回来。' + tailHint;
       $('#vRun').textContent = '还原原视频';
       $('#vRun').disabled = false;
+      vPwUI('dec');
       $('#vPw').focus();
     } else {
       if (file.type && !/^video\//.test(file.type)) {
@@ -2637,24 +2878,40 @@
       const shell = await isOurShell(file);
       if (mine !== vToken) return;
       $('#vInfo').textContent = C.humanBytes(file.size) + (dur > 0 ? ' · ' + fmtDur(dur) : '');
+      // 「密文可能在传输里丢了」只对短得可疑的片子说：普通视频看到这句只会以为自己文件坏了
+      const suspicious = shell || (dur > 0 && dur < 2.2);
       $('#vNote').innerHTML = (shell
         ? '<span class="dim">开头是我们那段雪花，但<b>后面没有密文</b> —— 尾巴被截掉了。</span><br>'
         : '')
         + '会生成一个约 <b>' + C.humanBytes(outSize) + '</b> 的文件：'
         + '开头 1.2 秒是雪花（双击就能播），后面是这段视频加密后的数据。'
         + '体积会补到整 MB 档，这样别人连原片精确多大都看不出来。'
-        + (shell ? ''
-          : '<br><span class="dim">整段结构里没有本工具的标记。如果这本来是个打包文件，说明密文已经没了 —— 多半是被「视频」通道重新编码过。</span>');
+        + (shell || !suspicious ? ''
+          : '<br><span class="dim">这段只有 ' + fmtDur(dur) + '：如果你是在还原一个打包文件，'
+            + '说明密文已经在传输中被「视频」通道重新编码掉了。</span>');
       $('#vRun').textContent = '开始打包';
       $('#vRun').disabled = false;
+      vPwUI('enc');
     }
   }
 
   async function vRun() {
     if (VID.busy || !VID.file) return;
     const pw = $('#vPw').value;
-    if (pw.length < 6) {
-      toast('口令至少 6 位 —— 视频打错一个字符就永久取不回来了', 'err');
+    if (VID.mode === 'enc') {
+      if (pw.length < 6) {
+        toast('口令至少 6 位 —— 视频打错一个字符就永久取不回来了', 'err');
+        $('#vPw').focus();
+        return;
+      }
+      // 两遍对不上就不开始：这个错误没有第二次机会
+      if ($('#vPw2').value !== pw) {
+        toast('两次输的口令不一样，再对一遍', 'err');
+        $('#vPw2').focus();
+        return;
+      }
+    } else if (!pw) {
+      toast('请先输入打包时的口令', 'err');
       $('#vPw').focus();
       return;
     }
@@ -2676,8 +2933,10 @@
       if (VID.mode === 'enc') {
         const blob = await packVideo(VID.file, pw, onProg);
         if (mine !== vToken) return;
+        const name = baseName(VID.file.name).replace(/\.scrambled$/, '') + '.scrambled.mp4';
         VID.outBlob = blob;
-        VID.outName = baseName(VID.file.name) + '.mp4';
+        VID.outName = name;
+        VID.pwUsed = pw;
         $('#vDown').hidden = false;
         // 播放器读的就是刚生成的这个文件本身：能看到雪花、且播得动，就说明结构成立
         const pv = $('#vOut');
@@ -2685,9 +2944,16 @@
         pv.src = URL.createObjectURL(blob);
         $('#vPlay').hidden = false;
         $('#vOutMeta').innerHTML = '<span>打包后 <b>' + C.humanBytes(blob.size) + '</b></span>'
-          + '<span>下面播的就是这个文件，从头到尾只有雪花</span>';
+          + '<span>保存为 <b>' + escV(name) + '</b></span>';
+        // 完成之后说明改成「已经好了 + 下一步」，不要再留将来时
+        $('#vNote').className = 'vnote done';
+        $('#vNote').innerHTML = '已打包 · <b>' + C.humanBytes(blob.size) + '</b> —— 下面播的就是它：能播，但只有雪花。'
+          + '<br><span class="dim">发微信走「文件」通道；对方拖回本页、输口令就能取回原片。</span>';
+        $('#vPwChanged').hidden = true;
+        btnKind($('#vDown'), 'primary');
+        btnKind($('#vRun'), 'ghost');
         $('#vRun').textContent = '重新打包';
-        toast('打包完成 · ' + C.humanBytes(blob.size) + ' · 双击能播，只有口令能取回原片', 'ok');
+        toast('打包完成 · ' + C.humanBytes(blob.size), 'ok');
       } else {
         const out = await unpackVideo(VID.file, VID.head, pw, onProg);
         if (mine !== vToken) return;
@@ -2700,9 +2966,19 @@
         $('#vPlay').hidden = false;
         $('#vOutMeta').innerHTML = '<span>还原后 <b>' + C.humanBytes(out.blob.size) + '</b></span>'
           + '<span>' + escV(out.name || '原片') + ' · 逐字节一致</span>';
-        toast('已还原 · ' + (out.name || '原片') + ' · 每一块都通过认证', 'ok');
+        $('#vNote').className = 'vnote done';
+        $('#vNote').innerHTML = '已还原 · <b>' + escV(out.name || '原片') + '</b> —— 每一块都通过了认证，下面播的就是原片。';
+        btnKind($('#vDown'), 'primary');
+        btnKind($('#vRun'), 'ghost');
+        $('#vRun').textContent = '再还原一次';
+        toast('已还原 · ' + (out.name || '原片'), 'ok');
       }
+      // 和图片侧一样：跑完让进度条退场，别一直停在 100% 像还在忙
+      onProg(1);
+      pct.textContent = '完成';
+      setTimeout(() => { if (mine === vToken) prog.hidden = true; }, 500);
     } catch (e) {
+      prog.hidden = true;
       toast((e && e.message) || '处理失败', 'err');
     } finally {
       VID.busy = false;
@@ -2734,6 +3010,21 @@
   $('#vPw').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); vRun(); }
   });
+  $('#vPw2').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); vRun(); }
+  });
+
+  // 打包完又改口令：文件已经按旧口令锁死了，得当场说清楚，
+  // 否则用户会以为新口令生效了，下载发出去，对方永远打不开。
+  $('#vPw').addEventListener('input', () => {
+    const changed = !!VID.outBlob && VID.mode === 'enc' && $('#vPw').value !== VID.pwUsed;
+    const box = $('#vPwChanged');
+    box.hidden = !changed;
+    if (changed) {
+      box.innerHTML = '口令改过了，但下面这个文件是按<b>打包时</b>的口令锁的。'
+        + '要换成新口令就点「重新打包」；直接下载发出去，对方用新口令打不开。';
+    }
+  });
 
   let vDrag = 0;
   videoCard.addEventListener('dragenter', (e) => {
@@ -2754,6 +3045,8 @@
     if (f) vPick(f);
   });
 
+  // 地址栏带 #video 时直接落在视频页；否则默认图片
+  showTool(location.hash === '#video' ? 'video' : 'image', { silent: true });
   syncRatioUI();
 })();
 
