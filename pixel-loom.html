@@ -2274,6 +2274,9 @@
   $('#encDown').addEventListener('click', () => {
     const st = state.enc;
     if (!st.outBlob) { toast('还没有生成结果', 'err'); return; }
+    // 这里保留原名是**有意的**，和视频侧（产物固定叫 pixel-loom-xxxxxx.mp4）不对称：
+    // 图片格式里没有存文件名的字段，文件名是还原后唯一能继承名字的来源，
+    // 改成中性名只会让还原出来的图变成 restored.png。视频那边原名进了密文，所以不用靠文件名。
     download(st.outBlob, baseName(st.file.name) + '.scrambled.png');
   });
 
