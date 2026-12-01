@@ -409,8 +409,11 @@
     color:#8b8ba0;padding:7px 8px;border-radius:7px;cursor:pointer;
   }
   .pwtoggle:hover{color:var(--accent);background:var(--accent-soft)}
-  .pair{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:16px}
-  @media (max-width:640px){.pair{grid-template-columns:1fr;margin-top:14px;gap:12px}}
+  /* 口令偏短时说一句，但不拦人：拦与不拦，图片和视频必须一致 */
+  .pwhint{font-size:11.5px;line-height:1.5;color:#95722f;margin-top:7px}
+  .field>.pwhint{margin-top:0}          /* 在 field 里由 flex gap 负责间距 */
+  /* 视频口令没有第二列陪着，别让它横穿整张卡 */
+  #vPwRow .field{max-width:440px}
 
   /* 次要动作不跟主按钮抢位置 */
   .btn.text{background:none;border-color:transparent;color:var(--muted);padding:10px 8px;font-weight:560}
@@ -480,6 +483,15 @@
   .vnote.done{background:#f2faf6;border-color:#d5ebdf;color:#1f6b4c}
   .vnote.done b{color:#175f43}
   .vnote .dim{color:#8e8ea4;font-size:12px}
+
+  /* 微信内置浏览器不让存文件，点下载只会被系统拦下来。与其让人点了才发现，
+     不如在按钮边上先把路指清楚 —— 这一段跟着结果一起出现，不靠 toast（两秒就没了）。 */
+  .wxnote{margin-top:10px;padding:9px 11px;font-size:12px;line-height:1.65;
+    color:#7a571e;background:#fdf7ec;border:1px solid #f2e4cb;border-radius:10px}
+  .wxnote b{color:#6b4a16;font-weight:600}
+  .wxnote ol{margin:6px 0 0;padding-left:18px}
+  .wxnote li{margin:0}
+  .wxnote .wxalt{margin-top:6px;color:#95722f;font-size:11.5px}
   .vplay{margin-top:16px;position:relative}
   .vplay video{width:100%;max-height:440px;display:block;border-radius:12px;background:#000;border:1px solid var(--line)}
   .vmeta{display:flex;gap:16px;flex-wrap:wrap;margin-top:9px;font-size:12px;color:var(--muted)}
@@ -595,6 +607,8 @@
           </div>
           <label class="chk"><input type="checkbox" id="encVerify" checked> 生成后校验可逆性</label>
         </div>
+        <!-- 提示放在这一行外面：留在 field 里会把右侧的勾选框一起顶下去 -->
+        <small class="pwhint" id="encPwHint" hidden></small>
 
         <!-- 顺序 = 主次：下载排第一，重做退到最后一格，手机上折行也不会顶上来 -->
         <div class="actions">
@@ -603,6 +617,11 @@
           <button class="btn ghost small" id="encAgain" hidden>新窗口</button>
           <button class="btn text" id="encTry" hidden>试还原</button>
           <button class="btn primary" id="encRun">生成置乱图</button>
+        </div>
+
+        <div class="wxnote" id="encWx" hidden>
+          <b>微信内置浏览器不能保存文件</b>：点右上角「···」→「在浏览器打开」，在那里重新生成一张再下载。
+          <div class="wxalt">页面会重开，这一张不会跟过去 —— 原图还在你设备上，重新选一次即可。</div>
         </div>
 
         <div class="progress" id="encProg" hidden><div class="bar"><i></i></div><span class="pct">0%</span></div>
@@ -726,26 +745,26 @@
       <div class="vbody">
         <div class="vnote" id="vNote"></div>
         <div class="vnote warn" id="vPwChanged" hidden></div>
-        <div class="pair" id="vPwRow">
+        <!-- 和图片侧同一套规则：一个口令框、不强制长度。视频的「必填」是格式决定的
+             （没有「钥匙写进文件」的后路），不是额外加的规矩 -->
+        <div class="row" id="vPwRow">
           <div class="field">
-            <label for="vPw">口令</label>
+            <label for="vPw">口令（必填）</label>
             <span class="pww">
-              <input type="password" id="vPw" placeholder="至少 6 位；忘了就再也解不开" autocomplete="new-password">
+              <input type="password" id="vPw" placeholder="忘了就再也解不开" autocomplete="new-password">
               <button type="button" class="pwtoggle" data-for="vPw" aria-pressed="false">显示</button>
             </span>
-          </div>
-          <!-- 伪装时打错一个字符就永久取不回来，所以多要一遍；还原时不需要 -->
-          <div class="field" id="vPw2Field">
-            <label for="vPw2">再输一次</label>
-            <span class="pww">
-              <input type="password" id="vPw2" placeholder="和左边一致才能开始" autocomplete="new-password">
-              <button type="button" class="pwtoggle" data-for="vPw2" aria-pressed="false">显示</button>
-            </span>
+            <small class="pwhint" id="vPwHint" hidden></small>
           </div>
         </div>
         <div class="actions">
           <button class="btn ghost" id="vDown" hidden>下载视频</button>
           <button class="btn primary" id="vRun">开始伪装</button>
+        </div>
+
+        <div class="wxnote" id="vWx" hidden>
+          <b>微信内置浏览器不能保存文件</b>：点右上角「···」→「在浏览器打开」，在那里重新伪装一次再点「下载视频」。
+          <div class="wxalt">页面会重开，这一个文件不会跟过去 —— 原片还在你设备上，重新选一次即可。</div>
         </div>
         <div class="vbar" id="vProg" hidden><div class="bar"><i></i></div><span class="pct">0%</span></div>
         <div class="vplay" id="vPlay" hidden>
@@ -1617,6 +1636,30 @@
     });
   });
 
+  // 口令偏短只说一句，不拦：图片和视频走同一套规则。
+  // 从前视频额外要求「至少 6 位 + 输两遍」，图片却什么都不要求 —— 同一个口令，
+  // 换个标签页就换了规矩，用户只会以为视频那边有隐藏门槛。
+  const pwHints = {};
+  function bindPwHint(input, box) {
+    const upd = () => {
+      const v = input.value;
+      const bad = v.length > 0 && v.length < 6;
+      box.hidden = !bad;
+      if (bad) box.textContent = '只有 ' + v.length + ' 位，容易被猜到 —— 建议 6 位以上。';
+    };
+    input.addEventListener('input', upd);
+    pwHints[input.id] = upd;
+    return upd;
+  }
+  bindPwHint($('#encPw'), $('#encPwHint'));
+  bindPwHint($('#vPw'), $('#vPwHint'));
+
+  // 微信内置浏览器（iOS 的 WKWebView / 安卓的 X5）不放行 blob 下载：
+  // a.click() 要么被系统弹窗拦下（就是那句「请用浏览器打开」），要么直接把页面
+  // 导航走。两种都会让人以为按钮坏了，所以这里干脆不试，只说路怎么走。
+  const IS_WX = /MicroMessenger/i.test(navigator.userAgent);
+  function showWxNote(id) { if (IS_WX) $(id).hidden = false; }
+
   const btnKind = (el, kind) => {
     el.classList.toggle('primary', kind === 'primary');
     el.classList.toggle('ghost', kind === 'ghost');
@@ -1697,6 +1740,7 @@
   }
 
   function download(blob, name) {
+    if (IS_WX) { toast('微信里存不了文件：点右上角「···」→「在浏览器打开」，再下载一次', 'info'); return; }
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url; a.download = name;
@@ -2117,6 +2161,7 @@
     $('#encRescue').hidden = true;
     $('#encProg').hidden = true;
     $('#encDown').hidden = true;
+    $('#encWx').hidden = true;
     $('#encCopyImg').hidden = true;
     $('#encAgain').hidden = true;
     $('#encTry').hidden = true;
@@ -2296,6 +2341,7 @@
       ].join('');
 
       $('#encDown').hidden = false;
+      showWxNote('#encWx');
       $('#encCopyImg').hidden = !canCopyImage();
       $('#encAgain').hidden = false;
       $('#encTry').hidden = false;
@@ -3114,14 +3160,13 @@
     });
   }
 
-  // 口令框按模式走：伪装要两遍，还原只要一遍；文件根本打不开时干脆不摆
+  // 口令框按模式走：伪装和还原都只要一遍，长度也不强制（和图片侧一致）
   function vPwUI(mode) {
     $('#vPwRow').hidden = !mode;
-    $('#vPw2Field').hidden = mode !== 'enc';
     const pw = $('#vPw');
-    pw.placeholder = mode === 'enc' ? '至少 6 位；忘了就再也解不开' : '伪装时设的口令';
+    pw.placeholder = mode === 'enc' ? '忘了就再也解不开' : '伪装时设的口令';
     pw.setAttribute('autocomplete', mode === 'enc' ? 'new-password' : 'off');
-    if (mode !== 'enc') $('#vPw2').value = '';
+    if (pwHints.vPw) pwHints.vPw();
   }
 
   function vReset() {
@@ -3129,7 +3174,8 @@
     VID.outBlob = null; VID.outName = ''; VID.pwUsed = '';
     vToken++;
     $('#vPw').value = '';
-    $('#vPw2').value = '';
+    $('#vPwHint').hidden = true;
+    $('#vWx').hidden = true;
     $('#vPwChanged').hidden = true;
     vPwUI(null);
     $('#vDown').hidden = true;
@@ -3239,20 +3285,10 @@
   async function vRun() {
     if (VID.busy || !VID.file) return;
     const pw = $('#vPw').value;
-    if (VID.mode === 'enc') {
-      if (pw.length < 6) {
-        toast('口令至少 6 位 —— 视频打错一个字符就永久取不回来了', 'err');
-        $('#vPw').focus();
-        return;
-      }
-      // 两遍对不上就不开始：这个错误没有第二次机会
-      if ($('#vPw2').value !== pw) {
-        toast('两次输的口令不一样，再对一遍', 'err');
-        $('#vPw2').focus();
-        return;
-      }
-    } else if (!pw) {
-      toast('请先输入伪装时的口令', 'err');
+    if (!pw) {
+      toast(VID.mode === 'enc'
+        ? '先设一句口令：这个格式没有「钥匙写进文件」的后路'
+        : '请先输入伪装时的口令', 'err');
       $('#vPw').focus();
       return;
     }
@@ -3285,6 +3321,7 @@
         VID.outName = name;
         VID.pwUsed = pw;
         $('#vDown').hidden = false;
+        showWxNote('#vWx');
         // 播放器读的就是刚生成的这个文件本身：能看到雪花、且播得动，就说明结构成立
         const pv = $('#vOut');
         if (pv.src) URL.revokeObjectURL(pv.src);
@@ -3309,6 +3346,7 @@
         VID.outBlob = out.blob;
         VID.outName = out.name || 'restored.mp4';
         $('#vDown').hidden = false;
+        showWxNote('#vWx');
         const v = $('#vOut');
         if (v.src) URL.revokeObjectURL(v.src);
         v.src = URL.createObjectURL(out.blob);
@@ -3359,9 +3397,6 @@
   $('#vRun').addEventListener('click', vRun);
   $('#vDown').addEventListener('click', () => { if (VID.outBlob) download(VID.outBlob, VID.outName); });
   $('#vPw').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { e.preventDefault(); vRun(); }
-  });
-  $('#vPw2').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); vRun(); }
   });
 
