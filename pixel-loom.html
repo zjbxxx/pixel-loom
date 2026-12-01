@@ -158,6 +158,24 @@
     padding:0 20px;font-size:12.5px;font-weight:600;line-height:1.7;color:#8a6320;
     background:rgba(255,248,236,.8);
   }
+  /* 完成徽标：把「好的状态」也做成持久、可回读的，而不是只靠一个几秒就消失的 toast */
+  .doneTag{
+    position:absolute;top:7px;right:7px;z-index:2;pointer-events:none;
+    display:inline-flex;align-items:center;gap:4px;
+    padding:3px 8px 3px 7px;border-radius:99px;
+    font-size:11px;font-weight:600;line-height:1.45;
+    background:rgba(240,251,243,.95);color:#1f7a45;border:1px solid #c2e6cf;
+  }
+  .doneTag svg{width:11px;height:11px;flex:0 0 auto;stroke:currentColor;fill:none;
+    stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+  .doneTag.bad{background:rgba(253,242,242,.95);color:#a63b3b;border-color:#f0caca}
+  .ph.stale .doneTag{display:none}   /* 过期图已经有整块覆盖说明，不必再挂徽标 */
+  /* 手机上两列预览每格只有一百多像素宽，校验细节留给统计卡片，徽标只留结论 */
+  @media (max-width:520px){.doneTag .dt-sub{display:none}}
+  /* 结果换新时淡入一次：让「换图了」被看见，而不是瞬间替换让人怀疑没跑 */
+  @keyframes imgIn{from{opacity:0}to{opacity:1}}
+  .ph img.fresh,.vplay.fresh{animation:imgIn .26s ease-out}
+  .ph .empty.busy{color:#5b5b76;font-variant-numeric:tabular-nums}
   .stats.stale{opacity:.45}
   figcaption{margin-top:7px;font-size:12.5px;color:var(--muted);display:flex;gap:8px;justify-content:space-between}
   figcaption b{font-weight:600;color:#3a3a4d;font-size:12.5px}
@@ -406,7 +424,7 @@
   .vnote.done{background:#f2faf6;border-color:#d5ebdf;color:#1f6b4c}
   .vnote.done b{color:#175f43}
   .vnote .dim{color:#8e8ea4;font-size:12px}
-  .vplay{margin-top:16px}
+  .vplay{margin-top:16px;position:relative}
   .vplay video{width:100%;max-height:440px;display:block;border-radius:12px;background:#000;border:1px solid var(--line)}
   .vmeta{display:flex;gap:16px;flex-wrap:wrap;margin-top:9px;font-size:12px;color:var(--muted)}
   .vmeta b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
@@ -1496,6 +1514,56 @@
     t.textContent = label || Math.round(v * 100) + '%';
   }
 
+  /* ------------- 完成反馈：徽标 / 换图淡入 / 处理中占位 ------------- */
+  const CHECK_SVG = '<svg viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5"/></svg>';
+
+  // 结果角上挂一枚持久徽标。参数一改，.ph 被标成 stale，徽标跟着收起来。
+  // main 是短结论（已生成 / 已还原），sub 是校验细节；窄屏只留 main，否则会撑满整张缩略图。
+  function setDoneTag(host, on, main, sub, bad) {
+    if (!host) return;
+    let tag = host.querySelector('.doneTag');
+    if (!on) { if (tag) tag.hidden = true; return; }
+    if (!tag) {
+      tag = document.createElement('span');
+      tag.className = 'doneTag';
+      tag.innerHTML = CHECK_SVG + '<span class="dt-main"></span><span class="dt-sub"></span>';
+      host.appendChild(tag);
+    }
+    tag.classList.toggle('bad', !!bad);
+    tag.querySelector('.dt-main').textContent = main || '已完成';
+    const s = tag.querySelector('.dt-sub');
+    s.textContent = sub ? ' · ' + sub : '';
+    s.hidden = !sub;
+    tag.hidden = false;
+  }
+
+  // 同一个元素连续生成两次也要能重放动画，所以先摘掉类再强制回流
+  function popIn(el) {
+    if (!el) return;
+    el.classList.remove('fresh');
+    void el.offsetWidth;
+    el.classList.add('fresh');
+  }
+
+  // 处理中让结果区的占位符自己说话：结果会长在这里，而不是从头到尾写「待生成」
+  function busyEmpty(empty, prog, verb) {
+    if (!empty || !prog) return () => {};
+    const origin = empty.textContent;
+    const pctEl = prog.querySelector('.pct');
+    const barEl = prog.querySelector('.bar > i');
+    // 进度条右侧有时写的是阶段名（「打乱像素…」），占位符统一用百分比更直观
+    const paint = () => {
+      const w = barEl ? parseFloat(barEl.style.width) || 0 : 0;
+      empty.textContent = verb + ' · ' + Math.round(w) + '%';
+    };
+    empty.hidden = false;
+    empty.classList.add('busy');
+    paint();
+    const mo = new MutationObserver(paint);
+    if (pctEl) mo.observe(pctEl, { childList: true, characterData: true, subtree: true });
+    return () => { mo.disconnect(); empty.classList.remove('busy'); empty.textContent = origin; };
+  }
+
   function equalBytes(a, b) {
     if (a.length !== b.length) return false;
     for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
@@ -1809,6 +1877,8 @@
     const stale = !!st.outBlob && st.params !== encSig();
     const was = !!st.stale;
     st.stale = stale;
+    // 结果被清掉时（换图 / 重置）顺手摘掉上一次的完成徽标，别让旧标记骗人
+    if (!st.outBlob) setDoneTag($('#encImgOut').closest('.ph'), false);
     $('#encImgOut').closest('.ph').classList.toggle('stale', stale);
     $('#encOutStale').hidden = !stale;
     $('#encStale').hidden = !stale;
@@ -1984,6 +2054,9 @@
     btn.disabled = true;
     // 跑的过程中别再让人把上一版结果拿走：新参数正在生效，旧产物随时会被替换
     ['#encDown', '#encCopyImg', '#encAgain', '#encTry'].forEach((id) => { $(id).disabled = true; });
+    // 结果区在这几秒里是空的，让占位符说出「正在生成 · 43%」，别让人盯着「待生成」等
+    const endBusy = busyEmpty($('#encOutEmpty'), $('#encProg'), '正在生成');
+    setDoneTag($('#encImgOut').closest('.ph'), false);
 
     try {
       const w = st.imageData.width, h = st.imageData.height;
@@ -2058,6 +2131,11 @@
 
       $('#encImgOut').src = URL.createObjectURL(blob);
       $('#encOutEmpty').hidden = true;
+      // 完成的两件事：让换图被看见，再在角上留一枚可回读的「已生成」
+      popIn($('#encImgOut'));
+      setDoneTag($('#encImgOut').closest('.ph'), true,
+        verified === false ? '校验失败' : '已生成',
+        verified ? '逐字节一致' : '', verified === false);
       $('#encOutMeta').textContent = w + ' × ' + h + ' · ' + C.humanBytes(blob.size);
 
       $('#encStats').hidden = false;
@@ -2088,9 +2166,12 @@
     } catch (e) {
       toast(e.message || String(e), 'err');
       prog.hidden = true;
+      // 占位符要退回「待生成」，别停在「正在生成 · 87%」像个卡死的任务
+      endBusy();
     } finally {
       // 无论成功还是失败，都让界面回到「当前参数 vs 现有结果」的真实关系上：
       // 失败时旧结果还在，但它对应的已经不是框里的参数了，该标过期就标。
+      endBusy();
       if (!stale()) { btn.disabled = false; encSyncStale(); }
     }
   }
@@ -2265,6 +2346,7 @@
     $('#decAgain').hidden = true;
     $('#decImgOut').removeAttribute('src');
     $('#decOutEmpty').hidden = false;
+    setDoneTag($('#decImgOut').closest('.ph'), false);
     $('#decPw').value = '';
     $('#decKeyInput').value = '';
     $('#decMem').hidden = true;
@@ -2317,6 +2399,7 @@
       $('#decCopyImg').hidden = true;
       $('#decAgain').hidden = true;
       $('#decImgOut').removeAttribute('src');
+      setDoneTag($('#decImgOut').closest('.ph'), false);
       $('#decKeyRow').hidden = !!header;
       $('#decPwRow').hidden = !(header && header.m === 'p');
       $('#decNoMeta').hidden = !!header;
@@ -2337,6 +2420,9 @@
     const prog = $('#decProg');
     const btn = $('#decRun');
     btn.disabled = true;
+    // 还原同样要说明「结果会长在这里」，而不是让人对着「待还原」猜
+    const endBusy = busyEmpty($('#decOutEmpty'), prog, '正在还原');
+    setDoneTag($('#decImgOut').closest('.ph'), false);
 
     try {
       let header = st.header;
@@ -2415,6 +2501,10 @@
 
       $('#decImgOut').src = URL.createObjectURL(blob);
       $('#decOutEmpty').hidden = true;
+      popIn($('#decImgOut'));
+      // 还原的徽标要说明「校验过了」，这是它跟普通「已生成」的区别
+      setDoneTag($('#decImgOut').closest('.ph'), true, '已还原',
+        fpOk === null ? '无指纹可比对' : (fpOk ? '指纹一致' : '指纹不符'), fpOk === false);
       $('#decDown').hidden = false;
       $('#decCopyImg').hidden = false;
       $('#decAgain').hidden = false;
@@ -2438,7 +2528,9 @@
     } catch (e) {
       toast(e.message || String(e), 'err');
       prog.hidden = true;
+      endBusy();
     } finally {
+      endBusy();
       if (!stale()) btn.disabled = false;
     }
   });
@@ -2794,6 +2886,7 @@
     vPwUI(null);
     $('#vDown').hidden = true;
     $('#vPlay').hidden = true;
+    setDoneTag($('#vPlay'), false);
     $('#vProg').hidden = true;
     $('#vRun').disabled = false;
     btnKind($('#vRun'), 'primary');
@@ -2920,6 +3013,7 @@
     $('#vRun').disabled = true;
     $('#vDown').hidden = true;
     $('#vPlay').hidden = true;
+    setDoneTag($('#vPlay'), false);
     const prog = $('#vProg');
     const bar = prog.querySelector('.bar > i'), pct = prog.querySelector('.pct');
     prog.hidden = false;
@@ -2943,6 +3037,8 @@
         if (pv.src) URL.revokeObjectURL(pv.src);
         pv.src = URL.createObjectURL(blob);
         $('#vPlay').hidden = false;
+        popIn($('#vPlay'));
+        setDoneTag($('#vPlay'), true, '已打包', '结构成立');
         $('#vOutMeta').innerHTML = '<span>打包后 <b>' + C.humanBytes(blob.size) + '</b></span>'
           + '<span>保存为 <b>' + escV(name) + '</b></span>';
         // 完成之后说明改成「已经好了 + 下一步」，不要再留将来时
@@ -2964,8 +3060,10 @@
         if (v.src) URL.revokeObjectURL(v.src);
         v.src = URL.createObjectURL(out.blob);
         $('#vPlay').hidden = false;
+        popIn($('#vPlay'));
+        setDoneTag($('#vPlay'), true, '已还原', '逐字节一致');
         $('#vOutMeta').innerHTML = '<span>还原后 <b>' + C.humanBytes(out.blob.size) + '</b></span>'
-          + '<span>' + escV(out.name || '原片') + ' · 逐字节一致</span>';
+          + '<span>' + escV(out.name || '原片') + '</span>';
         $('#vNote').className = 'vnote done';
         $('#vNote').innerHTML = '已还原 · <b>' + escV(out.name || '原片') + '</b> —— 每一块都通过了认证，下面播的就是原片。';
         btnKind($('#vDown'), 'primary');
