@@ -2276,7 +2276,7 @@
       ].join('');
 
       $('#encDown').hidden = false;
-      $('#encCopyImg').hidden = false;
+      $('#encCopyImg').hidden = !canCopyImage();
       $('#encAgain').hidden = false;
       $('#encTry').hidden = false;
       setKeyBox(cache.mode);
@@ -2339,6 +2339,21 @@
     $('#encKeyStr').hidden = !nextOpen;
     $('#encKeyToggle').textContent = nextOpen ? '收起' : '查看';
     $('#encKeyToggle').setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+  }
+
+  // 能不能写图片剪贴板，加载时就问清楚。
+  // 嵌在预览面板里（跨源 iframe 且没给 allow="clipboard-write"）时，权限策略是直接禁掉的，
+  // 但 Chrome 报的错是 "Document is not focused" —— 照着这句话去点页面永远修不好。
+  // 所以：只在「确实被策略禁掉」这一种情况下不摆这个按钮，别让人点一个注定失败的东西；
+  // 其余情况（含没实现 featurePolicy 的浏览器）照常显示，失败了再按真实原因解释。
+  function canCopyImage() {
+    if (!window.ClipboardItem || !navigator.clipboard || !navigator.clipboard.write) return false;
+    try {
+      const embedded = window.top !== window;                 // 同源也不影响这个判断
+      if (embedded && document.featurePolicy
+          && document.featurePolicy.allowsFeature('clipboard-write') === false) return false;
+    } catch (e) { /* 跨源访问受限或没这个 API：按可用处理 */ }
+    return true;
   }
 
   // 复制走两条路：先试 Clipboard API（需要 https / 本机 / 页面有焦点），
@@ -2414,7 +2429,18 @@
         }
       }
     }
-    return { ok: false, why: /focus/i.test(last) ? 'focus' : 'denied', detail: last };
+    // 被权限策略禁掉时，报出来的错是「没有焦点」，但那不是真正的原因 —— 得分开说，
+    // 否则用户会一直去点页面空白处，而这一步根本没有用。
+    let policyBlocked = false;
+    try {
+      policyBlocked = !!(document.featurePolicy
+        && document.featurePolicy.allowsFeature('clipboard-write') === false);
+    } catch (e) { policyBlocked = false; }
+    return {
+      ok: false,
+      why: policyBlocked ? 'policy' : (/focus/i.test(last) ? 'focus' : 'denied'),
+      detail: last
+    };
   }
 
   async function copyImage(blob, okMsg, sidecarText) {
@@ -2427,9 +2453,9 @@
     }
     // 这里是「环境不放行」，不是工具坏了。给出面板里真正能走的两条路，
     // 顺序按可靠性排：下载一定可用，新窗口里右键复制次之。
-    toast((r.why === 'focus'
-      ? '当前窗口没拿到焦点，浏览器拒绝写剪贴板：点一下页面空白处再点「复制图片」，或用「下载 PNG」'
-      : '这个预览面板不允许写剪贴板：请用「下载 PNG」，或点「新窗口查看」后右键图片复制'), 'info');
+    toast((r.why === 'policy' || r.why === 'denied'
+      ? '这个环境不允许页面写剪贴板：用「下载 PNG」，或点「新窗口」后右键复制图片'
+      : '当前窗口没拿到焦点，浏览器拒绝写剪贴板：点一下页面空白处再点「复制图片」，或用「下载 PNG」'), 'info');
   }
 
   $('#encCopyImg').addEventListener('click', () => copyImage(state.enc.outBlob,
@@ -2635,7 +2661,7 @@
       setDoneTag($('#decImgOut').closest('.ph'), true, '已还原',
         fpOk === null ? '无指纹可比对' : (fpOk ? '指纹一致' : '指纹不符'), fpOk === false);
       $('#decDown').hidden = false;
-      $('#decCopyImg').hidden = false;
+      $('#decCopyImg').hidden = !canCopyImage();
       $('#decAgain').hidden = false;
       $('#decStats').hidden = false;
       $('#decStats').innerHTML = [
