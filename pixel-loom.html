@@ -44,6 +44,10 @@
      但视觉重心留给新名字，不抢标题的字号 */
   h1 .alias{font-size:13.5px;font-weight:500;letter-spacing:0;color:var(--muted);margin-left:2px;white-space:nowrap}
   .sub{margin:0;color:var(--muted);font-size:13.5px}
+  /* 窄屏到不了一行时，让第二句整体落到下一行 —— 否则浏览器会在「原样退回」
+     中间断开，变成「原 / 样退回」这种断法 */
+  .sub .br-m{display:none}
+  @media (max-width:520px){.sub .br-m{display:block}}
 
   /* ---------- 入口：一张图，两个动作 ---------- */
   /* 全站只有这一张卡：选图 → 选动作 → 动作区在这张卡里往下展开。
@@ -475,7 +479,7 @@
     <div class="logo"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
     <div>
       <h1>雪封<span class="alias">（像素置乱器）</span></h1>
-      <p class="sub">把图片搅成噪声、把视频封成雪花 —— 想原样取回，只差一句口令。</p>
+      <p class="sub">图片和视频，雪封之后只剩雪花。<br class="br-m">口令对了，原样退回。</p>
     </div>
   </header>
 
