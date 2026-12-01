@@ -1774,7 +1774,19 @@
   // 把同一份标记再塞进这个私有格式，粘回本页时就还认得出来。
   const SIDECAR_TYPE = 'web text/x-pixelloom';
   let clipHeader = null;
+  let clipFrom = '';              // 'clip' = 私有格式带来的；'memo' = 本页认出来的
+  let pickedFromPaste = false;
   let modeBusy = false;
+
+  // 私有格式这条路并不可靠：macOS 上 Chrome 把 image/png 放进系统剪贴板后，
+  // 粘贴事件里只剩下一个 Files，自定义类型一条都递不过来（getData 拿到空串）。
+  // 但像素是逐字节不变的，所以换个办法认「这张是不是刚复制出去的那张」：
+  // 生成完成时按像素算一份摘要记下，粘贴时用同一套解码再算一遍去比。命中就
+  // 把标记接回去——「复制 → 粘回来 → 输口令」这条链不能断在运输环节。
+  const MEMO_KEY = 'wbenc-memo';
+  const MEMO_MAX = 4;
+  let memos = [];                 // [{ sig, w, h, header }]，新的在前
+  let memoPromise = Promise.resolve();
 
   const PANE = { enc: '#tab-enc', dec: '#tab-dec' };
   const MODE_BTN = { enc: '#modeEnc', dec: '#modeDec' };
@@ -1824,6 +1836,7 @@
     }
     const token = ++pickToken;
     pickedFile = file;
+    pickedFromPaste = !!fromPaste;
     // 换图 = 两套流程一起作废。重置必须在 await 之前做完，否则上一张图的结果
     // 会留在已经展开的动作区里，而且后面的 await 也不能盖掉用户刚点的选择。
     resetEnc();
@@ -1861,11 +1874,15 @@
 
     if (hasMeta) {
       hint.textContent = metaFromClip
-        ? '剪贴板里带着标记 · 可以直接还原'
+        ? (clipFrom === 'memo'
+          ? '刚复制出去的那张 · 可以直接还原'
+          : '剪贴板里带着标记 · 可以直接还原')
         : '检测到本工具写入的标记 · 可以还原';
       decBtn.classList.add('suggest');
     } else if (isPng) {
-      hint.textContent = '没有本工具标记：可能是普通图片，也可能是被截图/压缩过的置乱图';
+      hint.textContent = fromPaste
+        ? '剪贴板里的图不带标记（复制时会被系统剥掉）· 要还原请用「下载 PNG」那份'
+        : '没有本工具标记：可能是普通图片，也可能是被截图/压缩过的置乱图';
       hint.className = 'warn';
     } else {
       hint.textContent = '这不是 PNG，只能打乱 · 还原需要本工具输出的 PNG';
@@ -2254,6 +2271,9 @@
       st.params = signature;
       st.keyMode = cache.mode;
       st.keyPw = pw;
+      // 结果一出来就记下这份产物的像素摘要：点「复制」时剪贴板会重新编码 PNG、
+      // 把里面的标记剥掉，只有像素不变，所以粘回来时靠它认人
+      memoPromise = rememberOutput(blob, header).catch(() => {});
 
       $('#encImgOut').src = URL.createObjectURL(blob);
       $('#encOutEmpty').hidden = true;
@@ -2458,11 +2478,14 @@
       : '当前窗口没拿到焦点，浏览器拒绝写剪贴板：点一下页面空白处再点「复制图片」，或用「下载 PNG」'), 'info');
   }
 
-  $('#encCopyImg').addEventListener('click', () => copyImage(state.enc.outBlob,
-    (r) => r.sidecar
-      ? '已复制，标记也一起带上了：粘回本工具、输口令即可还原'
-      : '已复制，但这份丢了标记：粘回本工具要先填那串备份字符 —— 要留档请用下载的 PNG',
-    state.enc.keyStr));
+  $('#encCopyImg').addEventListener('click', async () => {
+    await memoPromise;      // 摘要还没算完就复制，粘回来会认不出来
+    copyImage(state.enc.outBlob,
+      (r) => (r.sidecar || memos.length
+        ? '已复制：粘回本工具、输口令即可还原'
+        : '已复制，但没记住标记：粘回本工具要先填那串备份字符'),
+      state.enc.keyStr);
+  });
 
   $('#decCopyImg').addEventListener('click', () => copyImage(state.dec.outBlob,
     '已复制图片，可以直接粘到聊天或文档里'));
@@ -2529,15 +2552,17 @@
       }
       const own = C.decodeOwnPng(buf);
 
-      // 复制出来的图，PNG 文本块被浏览器剥掉了，但私有格式里还留着一份标记。
-      // 尺寸对得上就先用它；真正的保险是指纹校验——配方配错了会被它拦下来。
+      // 复制出来的图，PNG 文本块被浏览器剥掉了，但私有格式或本页的记账里还留着
+      // 一份标记。尺寸对得上就先用它；真正的保险是指纹校验——配方配错了会被它拦下来。
       let metaFromClip = false;
+      const clipSrc = clipFrom;
       if (!header && clipHeader) {
         if (!own || (own.width === clipHeader.w && own.height === clipHeader.h)) {
           header = clipHeader;
           metaFromClip = true;
         }
         clipHeader = null;          // 只用一次，用完作废
+        clipFrom = '';
       }
       state.dec.header = header;
 
@@ -2546,7 +2571,7 @@
 
       $('#decImgSrc').src = URL.createObjectURL(file);
       $('#decMeta').textContent = (w && h ? w + ' × ' + h + ' · ' : '') + C.humanBytes(file.size) +
-        (header ? (metaFromClip ? ' · 标记来自剪贴板' : '') : ' · 未找到元数据');
+        (header ? (metaFromClip ? (clipSrc === 'memo' ? ' · 标记来自本页' : ' · 标记来自剪贴板') : '') : ' · 未找到元数据');
       $('#decStage').hidden = false;
       $('#decStats').hidden = true;
       $('#decOutEmpty').hidden = false;
@@ -2561,8 +2586,14 @@
       setMemNote($('#decMem'), w, h, 4, '还原');
 
       if (header && header.m === 'r') toast('这张图没设口令，直接点「开始还原」即可', 'info');
-      else if (metaFromClip) toast('标记跟着剪贴板一起过来了：填上口令即可还原', 'info');
-      if (!header) toast('没找到标记，把加密时保存的那串字符粘贴到下面', 'err');
+      else if (metaFromClip) toast(clipSrc === 'memo'
+        ? '这张刚复制过，标记记在本页：填上口令即可还原'
+        : '标记跟着剪贴板一起过来了：填上口令即可还原', 'info');
+      if (!header) {
+        toast(pickedFromPaste
+          ? '剪贴板的图没带标记（系统复制图片时会剥掉）：请用「下载 PNG」存下的那份文件还原'
+          : '没找到标记，把加密时保存的那串字符粘贴到下面', 'err');
+      }
       return true;
     } catch (e) { toast(e.message, 'err'); return false; }
   }
@@ -2712,7 +2743,63 @@
     } catch (e) { return null; }
   }
 
-  document.addEventListener('paste', (e) => {
+  /* 认「刚复制出去的那张」。摘要一律走 canvas 解码：生成端和粘贴端走同一
+     条路，透明通道被预乘过也是一样的预乘，比的是同一件事。
+     存 sessionStorage 是为了刷新页面之后还认得——它只记配方，不记口令。 */
+  async function pixelSig(blob) {
+    const data = await decodeToImageData(blob);
+    const bytes = new Uint8Array(data.data.buffer, data.data.byteOffset, data.data.byteLength);
+    const d = await crypto.subtle.digest('SHA-256', bytes);
+    return {
+      w: data.width, h: data.height,
+      sig: Array.from(new Uint8Array(d)).slice(0, 12).map((b) => b.toString(16).padStart(2, '0')).join('')
+    };
+  }
+
+  function loadMemos() {
+    if (memos.length) return;
+    try {
+      const raw = sessionStorage.getItem(MEMO_KEY);
+      if (!raw) return;
+      const list = JSON.parse(raw);
+      if (!Array.isArray(list)) return;
+      memos = list.filter((m) => m && m.sig && m.header).map((m) => ({
+        sig: m.sig, w: m.w, h: m.h,
+        header: JSON.parse(new TextDecoder().decode(C.b64ToBytes(m.header)))
+      })).slice(0, MEMO_MAX);
+    } catch (e) { /* 读不出来就当没有，内存里那份还在 */ }
+  }
+
+  function saveMemos() {
+    try {
+      sessionStorage.setItem(MEMO_KEY, JSON.stringify(memos.map((m) => ({
+        sig: m.sig, w: m.w, h: m.h,
+        header: C.bytesToB64(new TextEncoder().encode(JSON.stringify(m.header)))
+      }))));
+    } catch (e) { /* 无痕模式、配额满了都算了，不影响生成 */ }
+  }
+
+  // 生成完就记一份：等到点复制时再算来不及，写剪贴板必须在那次点击的手势里跑完。
+  async function rememberOutput(blob, header) {
+    try {
+      const s = await pixelSig(blob);
+      memos = [{ sig: s.sig, w: s.w, h: s.h, header }]
+        .concat(memos.filter((m) => m.sig !== s.sig)).slice(0, MEMO_MAX);
+      saveMemos();
+    } catch (e) { /* 记不下不影响生成结果 */ }
+  }
+
+  async function memoHeaderFor(file) {
+    loadMemos();
+    if (!memos.length) return null;
+    try {
+      const s = await pixelSig(file);
+      const hit = memos.find((m) => m.sig === s.sig && m.w === s.w && m.h === s.h);
+      return hit ? hit.header : null;
+    } catch (e) { return null; }
+  }
+
+  document.addEventListener('paste', async (e) => {
     const cd = e.clipboardData;
     if (!cd) return;
     // 在口令框、备份串框里粘贴时不要抢
@@ -2723,11 +2810,17 @@
       if (it.type && it.type.indexOf('image/') === 0) {
         const f = it.getAsFile();
         if (!f) continue;
-        // 复制出的图丢了 PNG 文本块，但私有格式里那份标记还在——先收下来。
+        // 认图要几十毫秒，所以先把浏览器的默认粘贴挡掉，再去 await
+        e.preventDefault();
+        // 先看私有格式里那份标记在不在（有些平台能递过来），没有再按像素认图
         clipHeader = sidecarFromClipboard(cd);
+        clipFrom = clipHeader ? 'clip' : '';
+        if (!clipHeader) {
+          clipHeader = await memoHeaderFor(f);
+          clipFrom = clipHeader ? 'memo' : '';
+        }
         // 粘贴 = 换一张图，不管你当时是不是在看结果。两个动作区会一起收起等重选。
         pickFile(f, true);
-        e.preventDefault();
         return;
       }
     }
