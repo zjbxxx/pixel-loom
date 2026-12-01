@@ -293,9 +293,39 @@
   .step{background:#fafafd;border:1px solid var(--line-2);border-radius:12px;padding:13px 15px}
   .step em{display:block;font-style:normal;font-family:var(--mono);font-size:11px;color:var(--accent);margin-bottom:4px}
   .step b{display:block;font-size:13.5px;margin-bottom:3px}
+  /* 步骤标题才是块级；正文里加粗的短语必须留在行内，否则会被撑成独立一行 */
+  .step p b{display:inline;font-size:inherit;margin:0;color:#3a3a52}
   .step p{margin:0;font-size:12.5px;color:#6d6d84;line-height:1.65}
   .howto ul{margin:14px 0 0;padding-left:18px;color:#6d6d84;font-size:12.5px;line-height:1.8}
   .howto ul b{color:#494960}
+  /* 结论先行：先回答「为什么看不出来、又为什么能还原」，再讲步骤 */
+  .howto-lead{
+    margin:16px 0 0;padding:12px 15px;border-radius:11px;
+    background:#f7f7fd;border-left:3px solid var(--accent);
+    font-size:13px;line-height:1.78;color:#43435c;
+  }
+  .howto-lead b{color:#26263a}
+  /* 追问区：去掉项目符号，一行问题、一两行答案 */
+  .qa{margin:22px 0 0}
+  .qa h3{
+    margin:0;font-size:11px;font-weight:650;color:#8b8ba2;
+    letter-spacing:.08em;text-transform:uppercase;
+  }
+  .qa dl{margin:0}
+  .qa dt{margin-top:12px;font-size:13px;font-weight:620;color:#30303f;line-height:1.6}
+  .qa dd{margin:3px 0 0;font-size:12.5px;line-height:1.78;color:#6d6d84}
+  .qa dd b{color:#494960}
+  /* 更深的细节：默认收起，不占版面 */
+  .howto .more{margin-top:18px;border-top:1px solid var(--line-2);padding-top:13px}
+  .howto .more>summary{
+    cursor:pointer;list-style:none;font-size:12.5px;color:#8b8ba0;
+    display:flex;align-items:center;gap:7px;
+  }
+  .howto .more>summary::-webkit-details-marker{display:none}
+  .howto .more>summary::before{content:"▸";font-size:10px;transition:transform .15s}
+  .howto .more[open]>summary::before{transform:rotate(90deg)}
+  .howto .more>summary:hover{color:#5a5ad6}
+  .howto .more ul{margin:9px 0 0}
 
   /* ---------- toast ---------- */
   .toast{
@@ -452,7 +482,7 @@
       <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8.5" cy="8.5" r="1.6"/><path d="M21 15.5l-4.5-4.5L7 20.5"/></svg>
       图片置乱
     </button>
-    <button class="tool" id="toolVideo" role="tab" aria-selected="false" aria-controls="videoCard">
+    <button class="tool" id="toolVideo" role="tab" aria-selected="false" aria-controls="videoCard howtoV">
       <svg viewBox="0 0 24 24"><rect x="2.5" y="5.5" width="19" height="13" rx="2.5"/><path d="M10.2 9.4l4.6 2.6-4.6 2.6z"/></svg>
       视频伪装<span class="vtag">BETA</span>
     </button>
@@ -640,8 +670,8 @@
     <details class="vmore">
       <summary>伪装之后，这个文件长什么样？</summary>
       <ul>
-        <li>开头 1.2 秒是雪花，双击就能播；后面是无法播放的加密数据。</li>
-        <li>原片的<b>文件名和长度也一起加密</b>，体积补到整 MB —— 光看文件，看不出里面是什么、有多大。</li>
+        <li>双击能播，只是 <b>1.2 秒雪花</b>；后面那段播放器读不出来。</li>
+        <li>大小是个整数 MB，看不出里面是什么、有多大。</li>
         <li>口令<b>没有找回途径</b>：忘了就再也取不回原片，这也是它安全的原因。</li>
       </ul>
     </details>
@@ -700,34 +730,97 @@
     </div>
   </section>
 
-  <details class="howto" id="howto">
-    <summary>它到底做了什么？</summary>
+  <details class="howto" id="howtoV" hidden>
+    <summary>它是怎么把视频藏进雪花的？</summary>
     <div class="body">
+      <p class="howto-lead">
+        生成的 MP4 里有两段：<b>开头 1.2 秒是雪花，后面紧跟你的原片</b>（加密过的）。播放器只认得开头那段，
+        所以双击看到的就是雪花；输对口令，才能把后面解回原片。
+      </p>
       <div class="steps">
         <div class="step">
           <em>STEP 01</em>
-          <b>位置置换</b>
-          <p>用密钥派生的伪随机序列做 3 轮交换，把像素搬到完全不同、看似随机的位置。空间结构在这一步就死了。</p>
+          <b>外壳是真的</b>
+          <p>那段雪花不是画出来的，是内置的一段真视频（320×180，1.2 秒，H.264）。所以文件能被播放器正常打开、能出缩略图、能拖进度条。</p>
         </div>
         <div class="step">
           <em>STEP 02</em>
-          <b>逐像素异或</b>
-          <p>每个像素的 RGB(A) 再与密钥流派生的随机字节逐位异或。颜色、直方图、边缘统计全部归一化，看上去就是电视雪花。</p>
+          <b>原片跟在后面</b>
+          <p>原片按 4 MB 分块做 AES-256-GCM 加密，逐块接在雪花后面。每块自带认证标签：改掉一个字节，那一块就作废，不会解出半段乱码。</p>
         </div>
         <div class="step">
           <em>STEP 03</em>
-          <b>逆向还原</b>
-          <p>两步都是双射（一一对应），所以整体严格可逆：先异或、再按倒序执行同样的交换，就能逐字节复原。</p>
+          <b>补齐尾巴</b>
+          <p>加密后的体积补到整 MB，原片的文件名和真实长度也一起锁进密文。光拿到这个文件，看不出里面是什么、有多大。</p>
         </div>
       </div>
-      <ul>
-        <li><b>打乱强度是什么？</b> 强度越低，发起"搬家"的像素越少（密度取强度的平方），画面只是局部破碎、轮廓还在；强度越高，几乎每个像素都参与，整幅图彻底变成噪声。关键点：参与搬家的像素不限对手，它会跟全图任意位置的像素换色，所以<strong>不存在"整块原样保留"的像素</strong> —— 这正是早期版本 95% 还能看出轮廓的原因（那 5% 原样像素被眼睛拼成了一张模糊的原图）。</li>
-        <li><b>怎么知道真的解对了？</b> 生成时会把原图像素算成一个指纹，和密钥一起存进元数据。还原时先验钥匙、再验图：只有两样都对上才算成功。拿一把合法钥匙去解一张不相干的图（比如误传了一张普通照片），会被指纹明确拦下，而不是吐出一片噪声还说"还原完成"。指纹里掺了密钥，所以别人也没法拿候选原图反推确认这张噪声图是什么。</li>
-        <li><b>为什么可逆？</b> 交换的逆是交换本身，异或的逆是异或本身。加密与解密用的是同一条密钥流，只是执行顺序相反。</li>
-        <li><b>密钥从哪来？</b> 口令 + 随机盐 → PBKDF2-HMAC-SHA256 20 万次迭代 → 32 字节主密钥。留空口令时改用一次性随机密钥，写进图片元数据，所以那张图自己就能还原。</li>
-        <li><b>为什么输出必须 PNG？</b> JPG 是有损压缩，重编码会把密文改掉一个 bit，还原就再也对不上了。本工具自己写 PNG（8bit RGBA + 非压缩数据块），避开浏览器 canvas 对半透明像素的预乘舍入误差。</li>
-        <li><b>能防谁？</b> 能防"随手看一眼"——所有人看到的都只是噪声。设了口令后，没有口令连量化分析都无从下手。但它不是经过审计的加密方案，别拿它存真正机密的东西。原图的 EXIF、ICC 等元数据在编码时会丢失，只有像素被完整保留。</li>
-      </ul>
+
+      <div class="qa">
+        <h3>你可能会问</h3>
+        <dl>
+          <dt>还原出来还是原画质吗？</dt>
+          <dd>是。整个过程<b>不解码、不转码</b>，只是把字节搬进密文再搬回来 —— 还原出的文件与原片逐字节相同，校验会当场告诉你。</dd>
+
+          <dt>发出去之前要改文件名吗？</dt>
+          <dd>要。生成的文件叫 <b>原名.scrambled.mp4</b> —— 里面的原名已经加密了，但文件名本身把原片名写在了外面。</dd>
+
+          <dt>口令输错会怎样？</dt>
+          <dd>第一块校验就失败，直接报错，不会吐半段乱码。口令没有找回途径，写下之前先确认一遍。</dd>
+        </dl>
+      </div>
+    </div>
+  </details>
+
+  <details class="howto" id="howto">
+    <summary>它是怎么把图打乱的？</summary>
+    <div class="body">
+      <p class="howto-lead">
+        每个像素被搬到另一个随机位置、再换一层颜色，搬到哪由口令算出来。
+        搬家和换色<b>都能倒着走</b> —— 所以同一个口令，可以把噪声一步步退回原图。
+      </p>
+      <div class="steps">
+        <div class="step">
+          <em>STEP 01</em>
+          <b>搬家</b>
+          <p>像素被扔到另一个位置，落在哪完全随机 —— 对手是<b>全图任意位置</b>的像素，不是邻居。做 3 轮，空间结构就散了。</p>
+        </div>
+        <div class="step">
+          <em>STEP 02</em>
+          <b>换色</b>
+          <p>搬完之后，每个像素的颜色再叠一层密钥流。颜色分布、直方图、边缘这些统计规律被一起拉平，剩下的就是雪花。</p>
+        </div>
+        <div class="step">
+          <em>STEP 03</em>
+          <b>原路退回</b>
+          <p>互换的逆还是互换，异或的逆还是异或。用同一条密钥流、按相反顺序执行一遍，像素就逐个回到原位。</p>
+        </div>
+      </div>
+
+      <div class="qa">
+        <h3>你可能会问</h3>
+        <dl>
+          <dt>强度调低，为什么还能认出原图？</dt>
+          <dd>强度决定有多少像素参与，按<b>强度的平方</b>算 —— 调到 80% 其实只有 64% 的像素动过。没被选中的像素原地保留原色，散落在整幅图上，眼睛会把这些点低通成一张模糊的原图。</dd>
+
+          <dt>怎么知道真的解对了？</dt>
+          <dd>生成时把原图算成一个指纹，和密钥一起写进图里。还原时先验口令、再验指纹，两样都对上才报成功。拿对的口令去解一张不相干的图，会被指纹明确拦下，而不是吐一片噪声还说「还原完成」。</dd>
+
+          <dt>口令忘了怎么办？</dt>
+          <dd>没有找回途径 —— 口令不保存在任何地方，只参与算密钥。想留个后路，就别设口令：密钥会直接写进图片元数据，那张图自己就能还原，代价是谁拿到都能打开。</dd>
+
+          <dt>能防住谁？</dt>
+          <dd>防「随手翻到」：所有人看到的都只是噪声，设了口令连量化分析也无从下手。但它没经过密码学审计，别拿它存真正机密的东西。</dd>
+        </dl>
+      </div>
+
+      <details class="more">
+        <summary>再往下：密钥怎么来、为什么必须存成 PNG</summary>
+        <ul>
+          <li><b>密钥：</b>口令 + 16 字节随机盐 → PBKDF2-HMAC-SHA256 迭代 20 万次 → 32 字节密钥。同一句口令每次生成的图也完全不同，因为盐是随机的。</li>
+          <li><b>为什么输出 PNG：</b>JPG 是有损压缩，重编码改掉一个 bit 就再也还原不了。本工具自己写 PNG（8bit RGBA + 非压缩数据块），绕开浏览器 canvas 对半透明像素的预乘舍入误差。</li>
+          <li><b>会丢什么：</b>EXIF、ICC 这些元数据在重新编码时丢失，只有像素被完整保留。</li>
+        </ul>
+      </details>
     </div>
   </details>
 
@@ -1441,7 +1534,7 @@
   /* ----------------------- 图片 / 视频 切换 ------------------------- */
   // 两个工具共用一页，但一次只露一个。同时摆两个大拖放区，等于先让用户
   // 做一道「我是来干嘛的」选择题；分开之后视频也终于有了自己的位置。
-  const TOOL = { image: ['#imageWrap', '#howto'], video: ['#videoCard'] };
+  const TOOL = { image: ['#imageWrap', '#howto'], video: ['#videoCard', '#howtoV'] };
   const TOOL_BTN = { image: '#toolImage', video: '#toolVideo' };
   let toolNow = 'image';
 
