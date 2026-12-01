@@ -761,8 +761,8 @@
           <dt>还原出来还是原画质吗？</dt>
           <dd>是。整个过程<b>不解码、不转码</b>，只是把字节搬进密文再搬回来 —— 还原出的文件与原片逐字节相同，校验会当场告诉你。</dd>
 
-          <dt>发出去之前要改文件名吗？</dt>
-          <dd>要。生成的文件叫 <b>原名.scrambled.mp4</b> —— 里面的原名已经加密了，但文件名本身把原片名写在了外面。</dd>
+          <dt>文件名会把原片名带出去吗？</dt>
+          <dd>不会。产物叫 <b>pixel-loom-a1b2c3.mp4</b> —— 原片名加密在密文里，还原时自动改回原名。想自己认得出就随便重命名，文件名不参与解密。</dd>
 
           <dt>口令输错会怎样？</dt>
           <dd>第一块校验就失败，直接报错，不会吐半段乱码。口令没有找回途径，写下之前先确认一遍。</dd>
@@ -3120,7 +3120,12 @@
       if (VID.mode === 'enc') {
         const blob = await packVideo(VID.file, pw, onProg);
         if (mine !== vToken) return;
-        const name = baseName(VID.file.name).replace(/\.scrambled$/, '') + '.scrambled.mp4';
+        // 产物名不带原片名：原名已经加密在密文里（v3 起的元数据块），
+        // 再把它写到文件名上，等于白加密一次。留 6 位随机后缀只为两件事：
+        // 同一批导出不互相覆盖，以及一眼看出这是本工具的产物而不是原片。
+        const name = 'pixel-loom-'
+          + Array.from(C.randomBytes(3), (b) => b.toString(16).padStart(2, '0')).join('')
+          + '.mp4';
         VID.outBlob = blob;
         VID.outName = name;
         VID.pwUsed = pw;
