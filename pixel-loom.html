@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>像素置乱器 · 可逆的图像打乱</title>
+<title>雪封（像素置乱器）· 可逆的图像打乱</title>
 <style>
   :root{
     --bg:#f5f5f7; --card:#fff; --line:#e7e7ee; --line-2:#f0f0f5;
@@ -40,6 +40,9 @@
   .logo i:nth-child(1),.logo i:nth-child(5),.logo i:nth-child(9){background:rgba(255,255,255,.45)}
   .logo i:nth-child(3),.logo i:nth-child(7){background:rgba(255,255,255,.7)}
   h1{font-size:22px;letter-spacing:-.3px;margin:0 0 3px;font-weight:680}
+  /* 旧名字退成括号里的别名：认得「像素置乱器」的人不至于以为走错了站，
+     但视觉重心留给新名字，不抢标题的字号 */
+  h1 .alias{font-size:13.5px;font-weight:500;letter-spacing:0;color:var(--muted);margin-left:2px;white-space:nowrap}
   .sub{margin:0;color:var(--muted);font-size:13.5px}
 
   /* ---------- 入口：一张图，两个动作 ---------- */
@@ -471,7 +474,7 @@
   <header class="hd">
     <div class="logo"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
     <div>
-      <h1>像素置乱器</h1>
+      <h1>雪封<span class="alias">（像素置乱器）</span></h1>
       <p class="sub">把图片搅成噪声、把视频封成雪花 —— 想原样取回，只差一句口令。</p>
     </div>
   </header>
