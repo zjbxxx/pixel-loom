@@ -418,11 +418,8 @@
   .btn.text:disabled{color:#b0b0c0}
   .actions .first{order:-1}
 
-  /* ---------- 使用须知：一行信任 + 折叠条款 ---------- */
-  .legal-lead{display:flex;gap:8px;align-items:flex-start;margin:0;font-size:12.5px;line-height:1.7;color:#5c5c72}
-  .legal-lead svg{width:15px;height:15px;flex:0 0 auto;margin-top:2px;stroke:var(--good);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-  .legal-lead b{color:#3a3a4d}
-  .legal-more{margin-top:9px;padding-top:8px;border-top:1px solid var(--line-2)}
+  /* ---------- 使用须知：折叠条款 ---------- */
+  /* 「本地处理、不上传」只在首屏信任行说一次，这里不再重复一遍同义的引子 */
   .legal-more>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);font-weight:560}
   .legal-more>summary::-webkit-details-marker{display:none}
   .legal-more>summary::after{content:"＋";color:#b5b5c6;font-weight:400}
@@ -855,10 +852,6 @@
 
   <!-- ================= 使用须知 ================= -->
   <footer class="legal">
-    <p class="legal-lead">
-      <svg viewBox="0 0 24 24"><path d="M12 3l8 4v5c0 4.6-3.4 8.4-8 9-4.6-.6-8-4.4-8-9V7l8-4z"/><path d="M8.8 12.2l2.2 2.2 4.2-4.2"/></svg>
-      <span><b>没有账号，也没有统计代码。</b>页面加载完就不再发出任何网络请求 —— 没有一行代码会把你的文件或使用情况发往别处，作者也看不到你处理的内容。</span>
-    </p>
     <details class="legal-more">
       <summary>使用须知与免责声明</summary>
 
